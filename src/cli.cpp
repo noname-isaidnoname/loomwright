@@ -9,6 +9,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unistd.h>
 #include <vector>
 
@@ -45,7 +46,7 @@ std::filesystem::path resolve_script_path(const std::string& name) {
     return path;
 }
 
-Script load_script(const std::filesystem::path& path) {
+std::string load_source(const std::filesystem::path& path) {
     std::ifstream stream(path, std::ios::binary);
     if (!stream) {
         throw RuntimeErrorLoomwright("Cannot read script " + path.string() + ": " +
@@ -53,11 +54,45 @@ Script load_script(const std::filesystem::path& path) {
     }
     std::ostringstream buffer;
     buffer << stream.rdbuf();
-    try {
-        return parse(buffer.str(), path.string());
-    } catch (const ParseError& error) {
-        throw RuntimeErrorLoomwright(path.string() + ": " + error.what());
+    return buffer.str();
+}
+
+/// Drop the " at L:C" trailer `parse()` appends, so the excerpt header can
+/// report the location once.
+std::string parse_error_message(const ParseError& error) {
+    std::string message = error.what();
+    if (error.line <= 0) return message;
+    const std::string suffix = " at " + std::to_string(error.line) + ":" + std::to_string(error.col);
+    if (message.ends_with(suffix)) message.resize(message.size() - suffix.size());
+    return message;
+}
+
+/// Print each diagnostic as `path:line:col`, the offending line and a caret.
+void print_diagnostics(const std::filesystem::path& path, std::string_view source,
+                       const std::vector<Diagnostic>& diagnostics, bool skip_ok) {
+    for (const auto& diagnostic : diagnostics) {
+        if (skip_ok && diagnostic.level == "ok") continue;
+        std::cout << format_diagnostic(source, path.string(), diagnostic) << "\n";
     }
+}
+
+/// Read and parse a script, printing an excerpt for parse errors. I/O failures
+/// print the usual `loomwright:` message. Returns false when either fails.
+bool load_for_command(const std::filesystem::path& path, std::string& source, Script& script) {
+    try {
+        source = load_source(path);
+    } catch (const std::exception& error) {
+        std::cerr << kMarker << error.what() << "\n";
+        return false;
+    }
+    try {
+        script = parse(source, path.string());
+    } catch (const ParseError& error) {
+        const Diagnostic diagnostic{"error", parse_error_message(error), error.line, error.col};
+        std::cerr << format_diagnostic(source, path.string(), diagnostic) << "\n";
+        return false;
+    }
+    return true;
 }
 
 std::string init_template(const std::string& name) {
@@ -119,17 +154,14 @@ int command_init(const std::string& name, bool force) {
 }
 
 int command_check(const std::filesystem::path& path) {
+    std::string source;
     Script script;
-    try {
-        script = load_script(path);
-    } catch (const std::exception& error) {
-        std::cerr << kMarker << error.what() << "\n";
-        return 2;
-    }
+    if (!load_for_command(path, source, script)) return 2;
 
     bool has_error = false;
-    for (const auto& diagnostic : check_script(script)) {
-        std::cout << path.string() << ": " << diagnostic.to_string() << "\n";
+    const std::vector<Diagnostic> diagnostics = check_script(script);
+    print_diagnostics(path, source, diagnostics, false);
+    for (const auto& diagnostic : diagnostics) {
         if (diagnostic.level == "error") has_error = true;
     }
     if (has_error) return 2;
@@ -138,17 +170,14 @@ int command_check(const std::filesystem::path& path) {
 }
 
 int command_run(const std::filesystem::path& path, const CliArgs& args) {
+    std::string source;
     Script script;
-    try {
-        script = load_script(path);
-    } catch (const std::exception& error) {
-        std::cerr << kMarker << error.what() << "\n";
-        return 2;
-    }
+    if (!load_for_command(path, source, script)) return 2;
 
     bool has_error = false;
-    for (const auto& diagnostic : check_script(script)) {
-        if (diagnostic.level != "ok") std::cout << path.string() << ": " << diagnostic.to_string() << "\n";
+    const std::vector<Diagnostic> diagnostics = check_script(script);
+    print_diagnostics(path, source, diagnostics, true);
+    for (const auto& diagnostic : diagnostics) {
         if (diagnostic.level == "error") has_error = true;
     }
     if (has_error) {

@@ -299,6 +299,7 @@ if(BUILD_TESTING)
     add_executable(loomwright_tests
         tests/test_main.cpp
         tests/test_language.cpp
+        tests/test_diagnostics.cpp
         tests/test_runtime.cpp
         tests/test_runtime_language.cpp
         tests/test_backends.cpp

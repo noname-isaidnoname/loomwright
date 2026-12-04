@@ -152,6 +152,7 @@ private:
         Node node;
         node.is_event = true;
         node.line = start.line;
+        node.column = start.col;
         if (accept("key")) {
             node.event_kind = "key";
             const std::vector<std::string> parts = parse_key_chord_parts();
@@ -194,6 +195,7 @@ private:
         const Token start = expect("gui");
         GuiPanel panel;
         panel.line = start.line;
+        panel.column = start.col;
         panel.title = expect_kind(TokenKind::String).value.to_string();
         if (panel.title.empty()) error("GUI panel title cannot be empty");
         expect("{");
@@ -203,6 +205,7 @@ private:
             const Token widget_start = current();
             GuiWidget widget;
             widget.line = widget_start.line;
+            widget.column = widget_start.col;
             if (accept("label")) {
                 widget.kind = GuiWidget::Kind::Label;
                 widget.text = expect_kind(TokenKind::String).value.to_string();
@@ -237,6 +240,7 @@ private:
         const Token start = expect("remap");
         Remap remap;
         remap.line = start.line;
+        remap.column = start.col;
         expect("key");
         remap.source = parse_key_name();
         expect("to");
@@ -249,6 +253,7 @@ private:
         const Token start = expect("func");
         Function function;
         function.line = start.line;
+        function.column = start.col;
         function.name = expect_kind(TokenKind::Ident).value.to_string();
         if (accept("(")) {
             if (!accept(")")) {
@@ -325,6 +330,7 @@ private:
         const Token start = current();
         Node node;
         node.line = start.line;
+        node.column = start.col;
 
         if (accept("cursor")) {
             node.stmt = StmtKind::Cursor;
@@ -652,11 +658,12 @@ private:
     /// stored as a `none` literal, the same value a missing bound means at
     /// runtime. It is call-free and cannot wait, so it does not affect the
     /// parent node's flags.
-    static ExprPtr omitted_bound(int line) {
+    static ExprPtr omitted_bound(const Token& token) {
         ExprPtr expr = std::make_shared<Expr>();
         expr->kind = Expr::Kind::Literal;
         expr->literal = Value::none();
-        expr->line = line;
+        expr->line = token.line;
+        expr->column = token.col;
         return expr;
     }
 
@@ -669,6 +676,7 @@ private:
             left->kind = Expr::Kind::Literal;
             left->literal = token.value;
             left->line = token.line;
+            left->column = token.col;
         } else if (token.kind == TokenKind::Ident) {
             const std::string ident = token.value.to_string();
             std::string lowered;
@@ -678,12 +686,14 @@ private:
                 left->kind = Expr::Kind::Literal;
                 left->literal = Value::of_bool(lowered == "true");
                 left->line = token.line;
+                left->column = token.col;
             } else if (accept("(")) {
                 left = std::make_shared<Expr>();
                 left->kind = Expr::Kind::Call;
                 left->call_free = false;
                 left->name = ident;
                 left->line = token.line;
+                left->column = token.col;
                 // A built-in function never waits; a user-defined function may.
                 // The callee is resolved once here so evaluation dispatches on
                 // the enum instead of comparing spellings.
@@ -705,6 +715,7 @@ private:
                 if (ident == "event_key") left->event_variable = Expr::EventVariable::Key;
                 else if (ident == "event_edge") left->event_variable = Expr::EventVariable::Edge;
                 left->line = token.line;
+                left->column = token.col;
             }
         } else if (token.value.type == Value::Type::Str &&
                    (token.value.text == "-" || token.value.text == "+" || token.value.text == "not" ||
@@ -713,6 +724,7 @@ private:
             left->kind = Expr::Kind::Unary;
             left->name = token.value.text;
             left->line = token.line;
+            left->column = token.col;
             left->unary_op = token.value.text == "-"   ? UnaryOp::Negate
                              : token.value.text == "+" ? UnaryOp::Plus
                                                       : UnaryOp::Not;
@@ -721,10 +733,14 @@ private:
         } else if (token.value.type == Value::Type::Str && token.value.text == "(") {
             left = parse_expr();
             expect(")");
+            // The parenthesized form adds no AST node, so the inner expression
+            // keeps its line; the opening parenthesis is the start column.
+            left->column = token.col;
         } else if (token.value.type == Value::Type::Str && token.value.text == "[") {
             left = std::make_shared<Expr>();
             left->kind = Expr::Kind::List;
             left->line = token.line;
+            left->column = token.col;
             if (!accept("]")) {
                 while (true) {
                     left->args.push_back(parse_expr());
@@ -743,20 +759,25 @@ private:
         // expression is consumed by parse_expr(), so only the top-level colon
         // is the slice separator and plain indexing keeps its AST shape.
         while (is_value("[")) {
-            advance();
+            const Token bracket = advance();
             ExprPtr node = std::make_shared<Expr>();
             node->args.push_back(left);
             ExprPtr first = is_value(":") ? ExprPtr{} : parse_expr();
             if (is_value(":") || !first) {
                 node->kind = Expr::Kind::Slice;
                 node->line = first ? first->line : current().line;
-                node->args.push_back(first ? first : omitted_bound(current().line));
+                // A slice starts at its first bound; a missing bound falls back
+                // to the opening bracket.
+                node->column = first ? first->column : bracket.col;
+                node->args.push_back(first ? first : omitted_bound(current()));
                 advance();  // consume the slice separator
-                node->args.push_back(is_value("]") ? omitted_bound(current().line) : parse_expr());
+                node->args.push_back(is_value("]") ? omitted_bound(current()) : parse_expr());
                 expect("]");
             } else {
                 node->kind = Expr::Kind::Index;
                 node->line = first->line;
+                // An index starts at its subscript expression.
+                node->column = first->column;
                 node->args.push_back(first);
                 expect("]");
             }
@@ -769,12 +790,13 @@ private:
             OperatorInfo info{};
             if (!operator_info(op, info)) break;
             if (info.precedence < min_precedence) break;
-            advance();
+            const Token operator_token = advance();
             ExprPtr node = std::make_shared<Expr>();
             node->kind = Expr::Kind::Binary;
             node->name = op;
             node->binary_op = info.op;
-            node->line = current().line;
+            node->line = operator_token.line;
+            node->column = operator_token.col;
             node->args.push_back(left);
             node->args.push_back(parse_expr(info.precedence + 1));
             propagate_argument_flags(*node);
@@ -788,6 +810,7 @@ private:
             ExprPtr node = std::make_shared<Expr>();
             node->kind = Expr::Kind::Conditional;
             node->line = token.line;
+            node->column = token.col;
             node->args.push_back(left);
             // The middle is a full expression, so a nested ternary is allowed.
             node->args.push_back(parse_expr());

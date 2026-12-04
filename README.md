@@ -117,7 +117,7 @@ loomwright --doctor
 loomwright --version
 ```
 
-- `--check` does static checking only; it does not open input devices or start the runtime. It rejects unknown function names, wrong argument counts, `break` outside a loop, and `return` outside a function.
+- `--check` does static checking only; it does not open input devices or start the runtime. It rejects unknown function names, wrong argument counts, `break` outside a loop, and `return` outside a function. Diagnostics are printed as `path:line:column: error: message` with the offending source line and a caret under the column; parse errors use the same excerpt.
 - `--get-mouse-pos` uses a native Wayland overlay in a Wayland session (built with GTK3/wayland-client) and X11/Xwayland otherwise. `--doctor` shows which backend and active-window sources this environment has.
 - `--run` refuses scripts with checker errors. Use `--dry-run` to log output actions without injecting them (live key listening still needs evdev permissions).
 - `--broker` reports the connected scripts, watched devices, claimed keys and conflicts of the shared input broker. It does not start the broker or change any claims.

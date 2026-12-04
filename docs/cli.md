@@ -43,23 +43,41 @@ a write failure or when refusing to overwrite.
 ### `--check PATH`
 
 Parses and statically checks the script. It must not open input devices or
-require permissions. It prints diagnostics and returns 2 on errors, 0 on
-success.
+require permissions. Diagnostics carry a line and column and are rendered with
+an excerpt of the offending source line:
+
+```text
+demo.loom:3:9: error: Unknown key "NOTAKEY"
+    3 |         key NOTAKEY tap
+      |         ^
+```
+
+The gutter follows the line-number width, the excerpt is exactly the source
+line (without its newline), and the caret keeps tab indentation and counts UTF-8
+columns by code point. A diagnostic with no line, or a line outside the source,
+falls back to `path: ` plus the diagnostic text (including its `line L:C`
+prefix) with no excerpt. Parse errors use the same format; checker errors return
+2 and success prints `OK: path (name)` and returns 0.
+
+The rendering is a pure helper, `format_diagnostic(source, path, diagnostic)`
+in `src/checker.cpp`, so it is tested without a display or a device.
 
 ### `--run PATH`
 
 Parses, checks, and refuses to run when the checker reports errors. Otherwise
 it builds a `Runtime`, spawns `runtime.run()` onto the scheduler, and drives the
 loop. After the loop it rethrows `runtime.failure()` if one was recorded.
-`--dry-run` logs output actions instead of injecting them and observes physical
-keys without requesting suppression. `--input-device`, `--output-backend`,
-`--screen-size` and `--verbose` override the script/CLI options. `--input-mode
-auto` (the default) and `--input-mode broker` both use shared input and shared
-synthetic key/button injection; they do not silently fall back to a direct
-reader on broker errors. Overlapping key/button holds are injected once by the
-broker and released after the last owner frees them. `--input-mode direct`
-opts out for standalone use. A direct reader does not receive input from a
-device grabbed by another process, including the broker.
+Diagnostics from the check phase use the same `path:line:column` excerpt format
+as `--check`. `--dry-run` logs output actions instead of injecting them and
+observes physical keys without requesting suppression. `--input-device`,
+`--output-backend`, `--screen-size` and `--verbose` override the
+script/CLI options. `--input-mode auto` (the default) and `--input-mode broker`
+both use shared input and shared synthetic key/button injection; they do not
+silently fall back to a direct reader on broker errors. Overlapping key/button
+holds are injected once by the broker and released after the last owner frees
+them. `--input-mode direct` opts out for standalone use. A direct reader does
+not receive input from a device grabbed by another process, including the
+broker.
 
 ### `--broker`
 

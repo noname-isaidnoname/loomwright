@@ -54,6 +54,10 @@ struct Expr {
     std::string name;
     std::vector<ExprPtr> args;
     int line = 1;
+    /// 1-based UTF-8 code-point column of the token that begins the expression
+    /// or, for a `Binary` node, of its operator. A parenthesized form has no
+    /// node of its own, so it reports the opening parenthesis.
+    int column = 1;
     /// The resolved operator of a `Unary` or `Binary` node.
     BinaryOp binary_op = BinaryOp::Add;
     UnaryOp unary_op = UnaryOp::Negate;
@@ -110,6 +114,8 @@ struct GuiWidget {
     std::string id;
     std::string text;
     int line = 1;
+    /// 1-based column of the widget keyword that begins the declaration.
+    int column = 1;
 };
 
 /// A persistent GUI panel. `title` is also used as the panel identifier by
@@ -118,6 +124,8 @@ struct GuiPanel {
     std::string title;
     std::vector<GuiWidget> widgets;
     int line = 1;
+    /// 1-based column of the `gui` keyword.
+    int column = 1;
 };
 
 /// A top-level `remap` declaration. `source` is one physical key; `target`
@@ -127,6 +135,8 @@ struct Remap {
     std::string source;
     std::string target;
     int line = 1;
+    /// 1-based column of the `remap` keyword.
+    int column = 1;
 };
 
 struct Node {
@@ -154,6 +164,8 @@ struct Node {
     std::vector<Node> body;
     std::vector<Node> otherwise;
     int line = 1;
+    /// 1-based column of the statement keyword, or of `when` for an event.
+    int column = 1;
     /// True when the statement, or anything below it, may wait: a `wait`, a
     /// tap, a glide, or an expression that calls a user function. Such a
     /// statement runs in a coroutine; everything else runs without one.
@@ -169,6 +181,8 @@ struct Function {
     std::vector<std::string> params;
     std::vector<Node> body;
     int line = 1;
+    /// 1-based column of the `func` keyword.
+    int column = 1;
 };
 
 struct Script {

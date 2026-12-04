@@ -386,6 +386,8 @@ Safety and runtime behavior
   releasing held keys. Timers, app-start blocks, panic and `remap` declarations
   are not suspended. Use `call set_hotkey_enabled("F8", false)` for one binding.
 * `--check` parses and statically checks a script without opening input devices.
+  Diagnostics print as `path:line:column` with the offending source line and a
+  caret; parse errors use the same excerpt.
 * Panels use native Wayland in a Wayland session when built with GTK3 and
   wayland-client; otherwise auto uses X11/Xwayland. Explicit "wayland" and
   "x11" require their respective displays. The standalone picker detects the

@@ -110,12 +110,83 @@ std::string join_chord(const std::vector<std::string>& parts) {
     return out;
 }
 
+/// Advance past one UTF-8 code point. Columns in the lexer and parser count
+/// code points, not bytes, so diagnostic padding follows the same rule.
+size_t utf8_advance(std::string_view text, size_t offset) {
+    ++offset;
+    while (offset < text.size() && (static_cast<unsigned char>(text[offset]) & 0xC0) == 0x80) ++offset;
+    return offset;
+}
+
 }  // namespace
 
 std::string Diagnostic::to_string() const {
     std::string out = level + ": ";
-    if (line > 0) out += "line " + std::to_string(line) + ": ";
+    if (line > 0) {
+        out += "line " + std::to_string(line);
+        if (column > 0) out += ":" + std::to_string(column);
+        out += ": ";
+    }
     out += message;
+    return out;
+}
+
+std::string format_diagnostic(std::string_view source, std::string_view path, const Diagnostic& diagnostic) {
+    const auto fallback = [&]() { return std::string(path) + ": " + diagnostic.to_string(); };
+    if (diagnostic.line <= 0) return fallback();
+
+    // A trailing newline opens a final, empty line; a line past that is out of
+    // range and has no excerpt to show.
+    int line_count = 1;
+    for (char c : source) {
+        if (c == '\n') ++line_count;
+    }
+    if (diagnostic.line > line_count) return fallback();
+
+    size_t line_start = 0;
+    int current_line = 1;
+    while (current_line < diagnostic.line) {
+        const size_t newline = source.find('\n', line_start);
+        if (newline == std::string_view::npos) return fallback();
+        line_start = newline + 1;
+        ++current_line;
+    }
+    size_t line_end = source.find('\n', line_start);
+    if (line_end == std::string_view::npos) line_end = source.size();
+    std::string_view line_text = source.substr(line_start, line_end - line_start);
+    if (!line_text.empty() && line_text.back() == '\r') line_text.remove_suffix(1);
+
+    const std::string path_text(path);
+    const std::string number = std::to_string(diagnostic.line);
+    std::string header = path_text + ":" + number;
+    if (diagnostic.column > 0) header += ":" + std::to_string(diagnostic.column);
+    header += ": " + diagnostic.level + ": " + diagnostic.message;
+
+    // Keep tabs in the padding so a tab-indented source line still aligns;
+    // every other code point becomes one space so multi-byte characters do not
+    // shift the caret by their extra bytes.
+    const int caret_column = diagnostic.column > 0 ? diagnostic.column : 1;
+    std::string padding;
+    int column = 1;
+    size_t offset = 0;
+    while (column < caret_column && offset < line_text.size()) {
+        padding.push_back(static_cast<unsigned char>(line_text[offset]) == '\t' ? '\t' : ' ');
+        offset = utf8_advance(line_text, offset);
+        ++column;
+    }
+    while (column < caret_column) {
+        padding.push_back(' ');
+        ++column;
+    }
+
+    const std::string gutter(4, ' ');
+    const std::string caret_gutter(4 + number.size(), ' ');
+    std::string out = header;
+    out += "\n";
+    out += gutter + number + " | ";
+    out.append(line_text);
+    out += "\n";
+    out += caret_gutter + " | " + padding + "^";
     return out;
 }
 
@@ -127,20 +198,20 @@ std::vector<Diagnostic> check_script(const Script& script) {
         const Value& value = entry.second;
         const OptionRule* rule = find_rule(key);
         if (rule == nullptr) {
-            out.push_back({"error", "Unknown option " + quote_string(key), 0});
+            out.push_back({"error", "Unknown option " + quote_string(key), 0, 0});
         } else if (rule->boolean) {
             // A boolean option also accepts the integers 0 and 1.
             const bool numeric_flag = value.type == Value::Type::Bool ||
                                       (value.type == Value::Type::Int && (value.integer == 0 || value.integer == 1));
             if (!numeric_flag) {
-                out.push_back({"error", "Invalid value " + value.repr() + " for option " + quote_string(key), 0});
+                out.push_back({"error", "Invalid value " + value.repr() + " for option " + quote_string(key), 0, 0});
             }
         } else if (!rule->values.empty()) {
             const std::string text = value.type == Value::Type::Str ? value.text : value.repr();
             const bool known = value.type == Value::Type::Str &&
                                std::find(rule->values.begin(), rule->values.end(), text) != rule->values.end();
             if (!known) {
-                out.push_back({"error", "Invalid value " + value.repr() + " for option " + quote_string(key), 0});
+                out.push_back({"error", "Invalid value " + value.repr() + " for option " + quote_string(key), 0, 0});
             }
         }
     }
@@ -149,7 +220,7 @@ std::vector<Diagnostic> check_script(const Script& script) {
     bool have_panic_key = false;
     if (const Value* panic = script.option("panic")) {
         if (panic->type != Value::Type::Str) {
-            out.push_back({"error", "Option 'panic' must be a key name string or \"none\"", 0});
+            out.push_back({"error", "Option 'panic' must be a key name string or \"none\"", 0, 0});
         } else {
             std::string lowered;
             for (char c : panic->text) lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
@@ -158,14 +229,14 @@ std::vector<Diagnostic> check_script(const Script& script) {
                     panic_key = validate_key_name(panic->text);
                     have_panic_key = true;
                 } catch (const BackendError& error) {
-                    out.push_back({"error", error.what(), 0});
+                    out.push_back({"error", error.what(), 0, 0});
                 }
             }
         }
     }
     if (const Value* screen = script.option("screen")) {
         if (screen->type != Value::Type::Str) {
-            out.push_back({"error", "Option 'screen' must be 'auto' or a string such as '1920x1080'", 0});
+            out.push_back({"error", "Option 'screen' must be 'auto' or a string such as '1920x1080'", 0, 0});
         }
     }
 
@@ -187,16 +258,16 @@ std::vector<Diagnostic> check_script(const Script& script) {
     std::set<std::string> gui_titles;
     for (const auto& panel : script.panels) {
         if (!gui_titles.insert(panel.title).second) {
-            out.push_back({"error", "GUI panel title " + quote_string(panel.title) + " is used more than once", panel.line});
+            out.push_back({"error", "GUI panel title " + quote_string(panel.title) + " is used more than once", panel.line, panel.column});
         }
         if (panel.widgets.empty()) {
-            out.push_back({"error", "GUI panel " + quote_string(panel.title) + " has no widgets", panel.line});
+            out.push_back({"error", "GUI panel " + quote_string(panel.title) + " has no widgets", panel.line, panel.column});
         }
         for (const auto& widget : panel.widgets) {
             if (widget.id.empty()) continue;
             const std::string kind = widget.kind == GuiWidget::Kind::Input ? "input" : "button";
             if (!gui_widgets.emplace(widget.id, kind).second) {
-                out.push_back({"error", "GUI widget " + quote_string(widget.id) + " is declared more than once", widget.line});
+                out.push_back({"error", "GUI widget " + quote_string(widget.id) + " is declared more than once", widget.line, widget.column});
             }
         }
     }
@@ -205,18 +276,18 @@ std::vector<Diagnostic> check_script(const Script& script) {
     for (const auto& function : script.functions) {
         if (is_builtin_function(function.name)) {
             out.push_back({"error", "Function " + quote_string(function.name) + " shadows a built-in function",
-                           function.line});
+                           function.line, function.column});
         }
         if (!functions.emplace(function.name, &function).second) {
             out.push_back({"error", "Function " + quote_string(function.name) + " is declared more than once",
-                           function.line});
+                           function.line, function.column});
         }
         std::set<std::string> params;
         for (const auto& param : function.params) {
             if (!params.insert(param).second) {
                 out.push_back({"error", "Parameter " + quote_string(param) + " is declared more than once in function " +
                                            quote_string(function.name),
-                               function.line});
+                               function.line, function.column});
             }
         }
     }
@@ -229,7 +300,7 @@ std::vector<Diagnostic> check_script(const Script& script) {
         try {
             source = validate_key_name(remap.source);
         } catch (const BackendError& error) {
-            out.push_back({"error", error.what(), remap.line});
+            out.push_back({"error", error.what(), remap.line, remap.column});
             source = canonical_key_name(remap.source);
         }
         std::string target = remap.target;
@@ -242,10 +313,10 @@ std::vector<Diagnostic> check_script(const Script& script) {
             try {
                 const std::string canonical = validate_key_name(part);
                 if (!chord.insert(canonical).second) {
-                    out.push_back({"error", "Key chord in remap target contains " + quote_string(canonical) + " more than once", remap.line});
+                    out.push_back({"error", "Key chord in remap target contains " + quote_string(canonical) + " more than once", remap.line, remap.column});
                 }
             } catch (const BackendError& error) {
-                out.push_back({"error", error.what(), remap.line});
+                out.push_back({"error", error.what(), remap.line, remap.column});
                 break;
             }
             if (plus == std::string::npos) break;
@@ -254,10 +325,10 @@ std::vector<Diagnostic> check_script(const Script& script) {
 
         auto duplicate = remap_sources.find(source);
         if (duplicate != remap_sources.end() && duplicate->second != remap.line) {
-            out.push_back({"error", "Remap source " + source + " is declared more than once", remap.line});
+            out.push_back({"error", "Remap source " + source + " is declared more than once", remap.line, remap.column});
         }
         if (have_panic_key && source == panic_key) {
-            out.push_back({"error", "Remap source " + source + " is the panic key", remap.line});
+            out.push_back({"error", "Remap source " + source + " is the panic key", remap.line, remap.column});
         }
         bool bound_by_event = false;
         bool explicitly_consumed = false;
@@ -272,10 +343,10 @@ std::vector<Diagnostic> check_script(const Script& script) {
             });
         }
         if (bound_by_event) {
-            out.push_back({"error", "Remap source " + source + " is already bound by a when key block", remap.line});
+            out.push_back({"error", "Remap source " + source + " is already bound by a when key block", remap.line, remap.column});
         }
         if (explicitly_consumed) {
-            out.push_back({"warning", "Remap source " + source + " is also consumed explicitly; the remap is already consumed", remap.line});
+            out.push_back({"warning", "Remap source " + source + " is also consumed explicitly; the remap is already consumed", remap.line, remap.column});
         }
     }
 
@@ -290,13 +361,13 @@ std::vector<Diagnostic> check_script(const Script& script) {
                 try {
                     validate_key_name(part);
                 } catch (const BackendError& error) {
-                    out.push_back({"error", error.what(), event.line});
+                    out.push_back({"error", error.what(), event.line, event.column});
                 }
             }
             if (have_panic_key && canonical_or_empty(event.event_key) == panic_key) {
                 out.push_back({"warning",
                                "Binding " + event.event_key + " is unreachable while it is the panic key",
-                               event.line});
+                               event.line, event.column});
             }
             // A modifier that is the panic key stops the runtime before the
             // primary key can go down, so the chord never fires.
@@ -305,40 +376,40 @@ std::vector<Diagnostic> check_script(const Script& script) {
                     out.push_back({"warning",
                                    "Chord binding " + quote_string(join_chord(parts)) +
                                        " can never fire while " + parts[index] + " is the panic key",
-                                   event.line});
+                                   event.line, event.column});
                 }
             }
         }
         if (kind == "mouse" && !is_mouse_button(event.event_key)) {
-            out.push_back({"error", "Unknown mouse button " + quote_string(event.event_key), event.line});
+            out.push_back({"error", "Unknown mouse button " + quote_string(event.event_key), event.line, event.column});
         }
         if (kind == "gui") {
             if (event.edge == "clicked") {
                 const auto found = gui_widgets.find(event.event_key);
                 if (found == gui_widgets.end()) {
-                    out.push_back({"error", "GUI widget " + quote_string(event.event_key) + " is not declared in a gui block", event.line});
+                    out.push_back({"error", "GUI widget " + quote_string(event.event_key) + " is not declared in a gui block", event.line, event.column});
                 } else if (found->second != "button") {
-                    out.push_back({"error", "GUI widget " + quote_string(event.event_key) + " is not a button", event.line});
+                    out.push_back({"error", "GUI widget " + quote_string(event.event_key) + " is not a button", event.line, event.column});
                 }
             } else if (event.edge == "close") {
                 if (event.event_key != "window") {
-                    out.push_back({"error", "GUI window close event must be 'when gui window closes'", event.line});
+                    out.push_back({"error", "GUI window close event must be 'when gui window closes'", event.line, event.column});
                 }
             } else {
-                out.push_back({"error", "Unsupported GUI event edge " + quote_string(event.edge), event.line});
+                out.push_back({"error", "Unsupported GUI event edge " + quote_string(event.edge), event.line, event.column});
             }
         }
         if (kind == "timer" && event.interval <= 0.0) {
-            out.push_back({"error", "Timer interval must be greater than zero", event.line});
+            out.push_back({"error", "Timer interval must be greater than zero", event.line, event.column});
         }
         if ((kind == "key" || kind == "mouse") && event.edge == "held" && event.interval <= 0.0) {
-            out.push_back({"error", "Held-event interval must be greater than zero", event.line});
+            out.push_back({"error", "Held-event interval must be greater than zero", event.line, event.column});
         }
 
         walk(event.body, [&](const Node& node) {
             if (node.stmt == StmtKind::Mouse && !node.is_event) {
                 if (!is_mouse_button(node.a)) {
-                    out.push_back({"error", "Unknown mouse button " + quote_string(node.a), node.line});
+                    out.push_back({"error", "Unknown mouse button " + quote_string(node.a), node.line, node.column});
                 }
                 const std::string owner =
                     (kind == "key" || kind == "mouse") ? event.event_key : std::string("script");
@@ -355,7 +426,7 @@ std::vector<Diagnostic> check_script(const Script& script) {
                     try {
                         validate_key_name(part);
                     } catch (const BackendError& error) {
-                        out.push_back({"error", error.what(), node.line});
+                        out.push_back({"error", error.what(), node.line, node.column});
                         break;
                     }
                     if (plus == std::string::npos) break;
@@ -365,13 +436,13 @@ std::vector<Diagnostic> check_script(const Script& script) {
                 try {
                     validate_key_name(node.a);
                 } catch (const BackendError& error) {
-                    out.push_back({"error", error.what(), node.line});
+                    out.push_back({"error", error.what(), node.line, node.column});
                 }
                 if (have_panic_key && canonical_or_empty(node.a) == panic_key) {
                     out.push_back({"warning",
                                    "Key " + node.a +
                                        " is the panic key and is never consumed; it always passes through",
-                                   node.line});
+                                   node.line, node.column});
                 }
             }
         });
@@ -391,13 +462,13 @@ std::vector<Diagnostic> check_script(const Script& script) {
     const auto check_statements = [&](const std::vector<Node>& nodes, Scope scope) {
         walk_scoped(nodes, scope, [&](const Node& node, const Scope& inner) {
             if (node.stmt == StmtKind::Break && inner.loops == 0) {
-                out.push_back({"error", "break is only allowed inside a loop", node.line});
+                out.push_back({"error", "break is only allowed inside a loop", node.line, node.column});
             }
             if (node.stmt == StmtKind::Continue && inner.loops == 0) {
-                out.push_back({"error", "continue is only allowed inside a loop", node.line});
+                out.push_back({"error", "continue is only allowed inside a loop", node.line, node.column});
             }
             if (node.stmt == StmtKind::Return && inner.functions == 0) {
-                out.push_back({"error", "return is only allowed inside a function", node.line});
+                out.push_back({"error", "return is only allowed inside a function", node.line, node.column});
             }
             for (const auto& expr : node.exprs) {
                 walk_expression(expr, [&](const Expr& expression) {
@@ -413,20 +484,20 @@ std::vector<Diagnostic> check_script(const Script& script) {
                             out.push_back({"error",
                                            "Function " + name + "() takes " + arity_text(*builtin) +
                                                " argument(s), got " + std::to_string(count),
-                                           expression.line});
+                                           expression.line, expression.column});
                         }
                         return;
                     }
                     const auto found = functions.find(name);
                     if (found == functions.end()) {
-                        out.push_back({"error", "Unknown function " + quote_string(name), expression.line});
+                        out.push_back({"error", "Unknown function " + quote_string(name), expression.line, expression.column});
                         return;
                     }
                     if (count != found->second->params.size()) {
                         out.push_back({"error",
                                        "Function " + name + "() takes " + std::to_string(found->second->params.size()) +
                                            " argument(s), got " + std::to_string(count),
-                                       expression.line});
+                                       expression.line, expression.column});
                     }
                 });
             }
@@ -443,10 +514,10 @@ std::vector<Diagnostic> check_script(const Script& script) {
     if (needs_pointer && !uinput_writable()) {
         out.push_back({"warning",
                        "cursor motion and scrolling require write access to /dev/uinput on this machine",
-                       0});
+                       0, 0});
     }
     if (needs_passthrough && !uinput_writable()) {
-        out.push_back({"warning", "key consumption needs write access to /dev/uinput to replay non-consumed input", 0});
+        out.push_back({"warning", "key consumption needs write access to /dev/uinput to replay non-consumed input", 0, 0});
     }
 
     std::vector<std::string> unheld;
@@ -458,7 +529,7 @@ std::vector<Diagnostic> check_script(const Script& script) {
         out.push_back({"warning",
                        "Mouse hold token " + quote_string(token) +
                            " is never freed; runtime safety cleanup will release it",
-                       0});
+                       0, 0});
     }
     std::vector<std::string> unfreed;
     for (const auto& token : freed_tokens) {
@@ -466,10 +537,10 @@ std::vector<Diagnostic> check_script(const Script& script) {
     }
     std::ranges::sort(unfreed);
     for (const auto& token : unfreed) {
-        out.push_back({"warning", "Mouse hold token " + quote_string(token) + " is freed but never held", 0});
+        out.push_back({"warning", "Mouse hold token " + quote_string(token) + " is freed but never held", 0, 0});
     }
 
-    if (out.empty()) out.push_back({"ok", "Script syntax and static checks passed", 0});
+    if (out.empty()) out.push_back({"ok", "Script syntax and static checks passed", 0, 0});
     return out;
 }
 

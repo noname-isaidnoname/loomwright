@@ -9,6 +9,7 @@ For release packaging and Podman CI testing, see [releases.md](releases.md).
 | `tests/harness.hpp` | Mini test runner: `TEST_CASE`, `CHECK_TRUE`, `CHECK_EQ`, `CHECK_THROWS`, `capture_output`, `run_all` |
 | `tests/test_main.cpp` | Unit-test entry point |
 | `tests/test_language.cpp` | Lexer, parser, checker and `Value` formatting tests |
+| `tests/test_diagnostics.cpp` | AST columns, diagnostic formatting (gutter, tabs, UTF-8) and the CLI excerpt |
 | `tests/test_runtime.cpp` | Runtime behaviour: statements, holds, dispatch, subprocess, evdev recovery |
 | `tests/test_runtime_language.cpp` | Runtime language features (lists, functions, flow) |
 | `tests/test_backends.cpp` | Output backends and `UInputDevice` setup/buffer behaviour |
@@ -147,7 +148,10 @@ Do not test real mouse holds over important windows; they inject `BTN_LEFT`.
 - Keep pure helpers testable without a display, device or network. The picker
   helpers (`format_coordinates`, `tooltip_position`, `screenshot_commands`)
   and `run_cli(args, picker_fn)` exist so tests can inject a stub picker
-  instead of opening the real overlay.
+  instead of opening the real overlay. `format_diagnostic(source, path,
+  diagnostic)` is pure in the same way: `tests/test_diagnostics.cpp` checks the
+  gutter width, tab alignment, UTF-8 columns and the line-0 fallback without
+  starting the CLI.
 - Deterministic fault injection belongs in probes and integration scripts, not
   in the unit suite. See `tests/uinput_fault_integration.sh` and
   `tests/picker_upload_probe.cpp`.

@@ -94,11 +94,14 @@ result is independent of the source list.
 - `Node` — one statement or event block. Flat fields keep the node
   tuple-style: event fields (`event_kind`, `event_key`, `chord_parts`,
   `edge`, `interval`) and statement fields (`a`, `b`, `c`, `set_op`, `exprs`,
-  `has_duration`, `duration`, `body`, `otherwise`, `line`).
-- `Expr` — expression tree; `ExprPtr` is a `shared_ptr`.
-- `Function` — name, params, body, line.
-- `GuiPanel` / `GuiWidget` — persistent panel declarations.
-- `Remap` — source and target key/chord.
+  `has_duration`, `duration`, `body`, `otherwise`, `line`, `column`).
+- `Expr` — expression tree; `ExprPtr` is a `shared_ptr`. `line` and `column`
+  locate the token that starts the node; a subscript uses its first bound and a
+  slice with an omitted first bound uses the `[` token.
+- `Function` — name, params, body, `line`, `column`.
+- `GuiPanel` / `GuiWidget` — persistent panel declarations with source lines and
+  columns.
+- `Remap` — source and target key/chord, plus its declaration line and column.
 - `Value` — int/double/bool/string/list/none with `repr`/`str` formatting and
   truthiness. `str()` prints `none`, `true`, `false`, the number, the string
   itself, or a bracketed list; `repr()` additionally quotes and escapes

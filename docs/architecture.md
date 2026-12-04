@@ -90,8 +90,10 @@ Walks the script before anything opens a device. It validates option values
 against the table in `option_rules()`, key names through
 `validate_key_name()`, builtin arity through the table in `src/builtins.cpp`,
 hold-token balance, `break`/`continue`/`return` placement, remap conflicts,
-and warns when `/dev/uinput` is not writable. Diagnostics are collected and
-printed; `--check` returns 2 when any are errors.
+and warns when `/dev/uinput` is not writable. Diagnostics carry the AST
+line/column they belong to; `format_diagnostic()` adds the source excerpt and
+caret, and CLI commands print that form. `--check` returns 2 when any are
+errors.
 
 ### Runtime (`src/runtime*.cpp`)
 
