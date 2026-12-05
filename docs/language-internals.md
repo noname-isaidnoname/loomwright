@@ -64,9 +64,11 @@ variable raises a runtime error.
 
 `Expr::Kind` in `src/ast.hpp`: `Literal`, `Variable`, `Unary`, `Binary`,
 `Call`, `List`, `Map`, `Index`, `Slice`, `Conditional`. Operators are
-`+ - * / %`, comparisons, `and`/`or` (also `&&`/`||`), unary `-`/`+`/`not`/`!`,
-parentheses, the ternary `COND ? THEN : ELSE`, the list subscript/slice
-postfixes, map indexing and `MAP + MAP` merging. The ternary is the
+`+ - * / %`, comparisons, `in`, `and`/`or` (also `&&`/`||`), unary
+`-`/`+`/`not`/`!`, parentheses, the ternary `COND ? THEN : ELSE`, the list
+subscript/slice postfixes, map indexing and `MAP + MAP` merging. `in` shares
+the comparison tier and checks list elements (`value_equals`), map keys (the
+same string-form coercion as map indexing), or string substrings. The ternary is the
 lowest-precedence operator and right-associative; its `args` hold
 `[condition, then, else]`. Both `eval()` and `eval_pure()` evaluate the
 condition first and then only the selected arm, so an unselected arm with side
@@ -84,6 +86,15 @@ index is an `Index` node like a list index; the key is the index value's
 builds a fresh merged `MapBox` (left order, right values win, new right keys
 appended). `for key in MAP` snapshots the keys in insertion order.
 `apply_slice()` still accepts lists only.
+
+Two-variable iteration parses as `for FIRST, SECOND in EXPR`. The parser stores
+`FIRST` in `Node::a`, `SECOND` in `Node::c`, and the `"in"` mode in `Node::b`;
+duplicate names are a parse error. A shared `iteration_snapshot()` helper in
+`src/runtime.cpp` turns a list into `(index, element)` pairs or a map into
+`(key, value)` pairs; the single-variable form uses the same helper with the
+second slot unused. Both the pure and coroutine loop paths consume that
+snapshot, so a body that appends to the list or changes the map cannot disturb
+the current pass.
 
 A subscript `LIST[INDEX]` stays an `Index` node with `[base, index]` in `args`.
 When a top-level `:` appears inside the brackets the parser builds a `Slice`
@@ -105,7 +116,9 @@ result is independent of the source list.
 - `Node` — one statement or event block. Flat fields keep the node
   tuple-style: event fields (`event_kind`, `event_key`, `chord_parts`,
   `edge`, `interval`) and statement fields (`a`, `b`, `c`, `set_op`, `exprs`,
-  `has_duration`, `duration`, `body`, `otherwise`, `line`, `column`).
+  `has_duration`, `duration`, `body`, `otherwise`, `line`, `column`). For a
+  two-variable `for`, `a` is the index/key variable and `c` is the element or
+  value variable.
 - `Expr` — expression tree; `ExprPtr` is a `shared_ptr`. `line` and `column`
   locate the token that starts the node; a subscript uses its first bound and a
   slice with an omitted first bound uses the `[` token. A `Map` node keeps

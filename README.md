@@ -223,7 +223,7 @@ Run `loomwright --docs` for the full guide. Useful topics: `events`, `pointer`, 
 | Mouse | hold/free/tap with independent tokens |
 | Keyboard | press/free/tap chords, `type`, AHK-style `send`, native `remap`, `consume key` |
 | Desktop | scroll, clipboard, notifications, opt-in launch, active-window queries, GUI dialogs/panels |
-| Flow | variables, compound `set` (`+=`, `-=`, `*=`, `/=`, `%=`), `COND ? THEN : ELSE`, if/else if, for/repeat/while, break/continue, wait, assert, log |
+| Flow | variables, compound `set` (`+=`, `-=`, `*=`, `/=`, `%=`), `COND ? THEN : ELSE`, `in` membership, if/else if, for/repeat/while (including indexed `for`), break/continue, wait, assert, log |
 | Data | lists with literals, indexing and slicing, `split`/`join`/`sort`/`append`/`reverse`/`count`, ordered maps with literals, indexing, `has`/`keys`/`values`/`map_set`/`map_remove` and `+` merging, string helpers, `sum`/`avg` |
 | Functions | user-defined `func` with parameters and `return` |
 
@@ -232,12 +232,18 @@ Run `loomwright --docs` for the full guide. Useful topics: `events`, `pointer`, 
 ```loom
 set label = score >= 60 ? "pass" : "retry"
 set picked = enabled ? first(items) : last(items)  # only one arm runs
+set known = "beta" in items       # list membership
+set has_key = "name" in person    # map key membership
+set present = "ell" in "hello"    # substring membership
+set absent = not ("z" in items)   # use not (...) rather than a not-in operator
 ```
 
 `COND ? THEN : ELSE` uses the same truthiness as `if`, evaluates only the
 selected arm, and groups right to left. The false values are `0`, `0.0`,
-`false`, `""`, `[]`, `{}`, and `none`; everything else is true. See
-`loomwright --docs expressions` for the full operator list.
+`false`, `""`, `[]`, `{}`, and `none`; everything else is true. `VALUE in
+CONTAINER` is true for a list element, a map key, or a substring of a string;
+it shares the comparison precedence. See `loomwright --docs expressions` for
+the full operator list.
 
 ### Lists
 
@@ -286,8 +292,9 @@ set count = len(m)
 set has_a = has(m, "a")
 set names = keys(m)              # insertion order
 set nums = values(m)
-for key in m {
-    log key + " = " + str(m[key])
+set in_map = "a" in m            # membership uses the same key coercion
+for key, value in m {
+    log key + " = " + str(value)
 }
 ```
 
@@ -313,8 +320,16 @@ for item in items {
     log item
 }
 
+for index, item in items {
+    log str(index) + ": " + item
+}
+
 for key in person {
     log key
+}
+
+for key, value in person {
+    log key + " = " + str(value)
 }
 
 func double(x) {

@@ -161,6 +161,7 @@ const char* binary_op_text(BinaryOp op) {
         case BinaryOp::LessEqual: return "<=";
         case BinaryOp::Greater: return ">";
         case BinaryOp::GreaterEqual: return ">=";
+        case BinaryOp::In: return "in";
         case BinaryOp::And: return "and";
         case BinaryOp::Or: return "or";
     }
@@ -181,6 +182,34 @@ Value apply_unary(UnaryOp op, const Value& value) {
     return Value::none();
 }
 
+/// Membership: `needle in container`. Lists compare elements with the same
+/// equality as `==`, maps compare string-form keys, and strings search for a
+/// substring. Anything else is a runtime type error.
+bool value_in(const Value& container, const Value& needle) {
+    if (container.is_list()) {
+        for (const Value& item : container.list_items()) {
+            if (value_equals(item, needle)) return true;
+        }
+        return false;
+    }
+    if (container.is_map()) {
+        const std::string key = needle.to_string();
+        for (const auto& entry : container.map_items()) {
+            if (entry.first == key) return true;
+        }
+        return false;
+    }
+    if (container.type == Value::Type::Str) {
+        if (needle.type != Value::Type::Str) {
+            throw RuntimeErrorLoomwright(std::string("in on a string requires a string on the left, got ") +
+                                         type_name(needle));
+        }
+        return container.text.contains(needle.text);
+    }
+    throw RuntimeErrorLoomwright(std::string("in requires a list, map, or string on the right, got ") +
+                                 type_name(container));
+}
+
 /// The result of a binary operator on two evaluated operands. The operands
 /// are already evaluated, so the operator itself never waits.
 Value apply_binary(BinaryOp op, const Value& left, const Value& right) {
@@ -193,6 +222,8 @@ Value apply_binary(BinaryOp op, const Value& left, const Value& right) {
         }
     }
     switch (op) {
+        case BinaryOp::In:
+            return Value::of_bool(value_in(right, left));
         case BinaryOp::Equal:
             return Value::of_bool(value_equals(left, right));
         case BinaryOp::NotEqual:
@@ -330,6 +361,37 @@ const Value* find_map_value(const Value& map, const std::string& key) {
         if (entry.first == key) return &entry.second;
     }
     return nullptr;
+}
+
+/// Snapshot a list or map for `for ... in`. With `with_second`, the first
+/// element is a list index or a map key and the second is the list element or
+/// map value. Without it, the first element is the list element or map key and
+/// the second is unused. The snapshot means a body that mutates the container
+/// cannot disturb the iteration.
+std::vector<std::pair<Value, Value>> iteration_snapshot(const Value& container, bool with_second) {
+    std::vector<std::pair<Value, Value>> snapshot;
+    if (container.is_map()) {
+        const auto& entries = container.map_items();
+        snapshot.reserve(entries.size());
+        for (const auto& entry : entries) {
+            snapshot.emplace_back(Value::of_str(entry.first),
+                                  with_second ? entry.second : Value::none());
+        }
+        return snapshot;
+    }
+    if (container.is_list()) {
+        const auto& items = container.list_items();
+        snapshot.reserve(items.size());
+        for (size_t index = 0; index < items.size(); ++index) {
+            if (with_second) {
+                snapshot.emplace_back(Value::of_int(static_cast<long long>(index)), items[index]);
+            } else {
+                snapshot.emplace_back(items[index], Value::none());
+            }
+        }
+        return snapshot;
+    }
+    throw RuntimeErrorLoomwright(std::string("for ... in requires a list or map, got ") + type_name(container));
 }
 
 size_t utf8_length(const std::string& text) {
@@ -1370,24 +1432,16 @@ void Runtime::execute_pure(const Node& node, const EventContext& context) {
             const auto depth = make_scope_exit([this] { --loop_depth_; });
             if (node.b == "in") {
                 const Value items = eval_pure(*node.exprs.at(0), context);
-                // Iterate a snapshot so the body may change the list or map.
-                std::vector<Value> snapshot;
-                if (items.is_map()) {
-                    for (const auto& entry : items.map_items()) snapshot.push_back(Value::of_str(entry.first));
-                } else if (items.is_list()) {
-                    snapshot = items.list_items();
-                } else {
-                    throw RuntimeErrorLoomwright(std::string("for ... in requires a list or map, got ") +
-                                                 type_name(items));
-                }
+                const auto snapshot = iteration_snapshot(items, !node.c.empty());
                 long long iterations = 0;
-                for (const Value& item : snapshot) {
+                for (const auto& pair : snapshot) {
                     if (scheduler_.stop_requested()) break;
                     if (++iterations > kMaxLoop) {
                         throw RuntimeErrorLoomwright("for loop exceeded safety limit (" + std::to_string(kMaxLoop) +
                                                       " iterations)");
                     }
-                    assign_variable(node.a, item);
+                    assign_variable(node.a, pair.first);
+                    if (!node.c.empty()) assign_variable(node.c, pair.second);
                     try {
                         execute_nodes_pure(node.body, context);
                     } catch (const BreakSignal&) {
@@ -1558,24 +1612,16 @@ Task Runtime::execute(const Node& node, const EventContext& context) {
             if (node.b == "in") {
                 Value items;
                 LOOMWRIGHT_EVAL(node.exprs.at(0), context, items);
-                // Iterate a snapshot so the body may change the list or map.
-                std::vector<Value> snapshot;
-                if (items.is_map()) {
-                    for (const auto& entry : items.map_items()) snapshot.push_back(Value::of_str(entry.first));
-                } else if (items.is_list()) {
-                    snapshot = items.list_items();
-                } else {
-                    throw RuntimeErrorLoomwright(std::string("for ... in requires a list or map, got ") +
-                                                 type_name(items));
-                }
+                const auto snapshot = iteration_snapshot(items, !node.c.empty());
                 long long iterations = 0;
-                for (const Value& item : snapshot) {
+                for (const auto& pair : snapshot) {
                     if (scheduler_.stop_requested()) break;
                     if (++iterations > kMaxLoop) {
                         throw RuntimeErrorLoomwright("for loop exceeded safety limit (" + std::to_string(kMaxLoop) +
                                                       " iterations)");
                     }
-                    assign_variable(node.a, item);
+                    assign_variable(node.a, pair.first);
+                    if (!node.c.empty()) assign_variable(node.c, pair.second);
                     try {
                         co_await execute_nodes(node.body, context);
                     } catch (const BreakSignal&) {

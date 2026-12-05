@@ -11,6 +11,7 @@ loom "maps" {
 
         set counts = {apples: 2, pears: 1}
         log "has apples = " + str(has(counts, "apples"))
+        log "apples in counts = " + str("apples" in counts)
         log "keys = " + str(keys(counts))
         log "values = " + str(values(counts))
 
@@ -20,8 +21,8 @@ loom "maps" {
 
         set merged = counts + {apples: 10, oranges: 3}
         log "merged = " + str(merged)
-        for key in merged {
-            log key + " = " + str(merged[key])
+        for key, value in merged {
+            log key + " = " + str(value)
         }
     }
 }

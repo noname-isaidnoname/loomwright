@@ -608,6 +608,57 @@ TEST_CASE(rejects_malformed_map_literals) {
                  ParseError);
 }
 
+TEST_CASE(parses_membership_at_comparison_precedence) {
+    const auto expression = expression_of("2 in [1, 2]");
+    CHECK_TRUE(expression->kind == Expr::Kind::Binary);
+    CHECK_TRUE(expression->binary_op == BinaryOp::In);
+    CHECK_EQ(expression->args.size(), static_cast<size_t>(2));
+    CHECK_EQ(expression->args.at(0)->literal.to_string(), std::string("2"));
+    CHECK_TRUE(expression->args.at(1)->kind == Expr::Kind::List);
+
+    // `in` shares the comparison tier and groups left to right.
+    const auto compared = expression_of("2 in [1, 2] == true");
+    CHECK_TRUE(compared->kind == Expr::Kind::Binary);
+    CHECK_TRUE(compared->binary_op == BinaryOp::Equal);
+    CHECK_TRUE(compared->args.at(0)->kind == Expr::Kind::Binary);
+    CHECK_TRUE(compared->args.at(0)->binary_op == BinaryOp::In);
+
+    // Parentheses keep the explicit negation unambiguous.
+    const auto negated = expression_of("not (2 in [1, 2])");
+    CHECK_TRUE(negated->kind == Expr::Kind::Unary);
+    CHECK_TRUE(negated->args.at(0)->kind == Expr::Kind::Binary);
+    CHECK_TRUE(negated->args.at(0)->binary_op == BinaryOp::In);
+}
+
+TEST_CASE(parses_two_variable_for_loops) {
+    const Script script = parse(R"LOOMWRIGHT(loom "indexed" {
+    when app starts {
+        for index, item in [10, 20] {
+            log str(index) + ":" + str(item)
+        }
+        for key, value in {a: 1} {
+            log key + ":" + str(value)
+        }
+    }
+}
+)LOOMWRIGHT");
+    const Node& list_loop = script.events.at(0).body.at(0);
+    CHECK_TRUE(list_loop.stmt == StmtKind::For);
+    CHECK_EQ(list_loop.a, std::string("index"));
+    CHECK_EQ(list_loop.c, std::string("item"));
+    CHECK_EQ(list_loop.b, std::string("in"));
+    const Node& map_loop = script.events.at(0).body.at(1);
+    CHECK_EQ(map_loop.a, std::string("key"));
+    CHECK_EQ(map_loop.c, std::string("value"));
+
+    CHECK_THROWS(parse(R"LOOMWRIGHT(loom "duplicate" {
+        when app starts {
+            for same, same in [1] { log same }
+        }
+    })LOOMWRIGHT"),
+                 ParseError);
+}
+
 TEST_CASE(parses_list_literals_and_subscripts) {
     const Script script = parse(R"LOOMWRIGHT(
 loom "lists" {
@@ -1099,6 +1150,17 @@ loom "modern" {
 )LOOMWRIGHT");
     const auto diagnostics = check_script(script);
     CHECK_TRUE(!has_error(diagnostics));
+}
+
+TEST_CASE(docs_topic_headings_fit_the_title) {
+    const std::string flow = render_docs("flow");
+    const size_t first_newline = flow.find('\n');
+    CHECK_TRUE(first_newline != std::string::npos);
+    CHECK_EQ(flow.substr(0, first_newline), std::string("LOOMWRIGHT API: FLOW"));
+    const size_t second_newline = flow.find('\n', first_newline + 1);
+    CHECK_TRUE(second_newline != std::string::npos);
+    CHECK_EQ(flow.substr(first_newline + 1, second_newline - first_newline - 1),
+             std::string(flow.substr(0, first_newline).size(), '='));
 }
 
 TEST_CASE(documented_functions_match_the_builtin_table) {

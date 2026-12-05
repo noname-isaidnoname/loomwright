@@ -28,6 +28,7 @@ enum class BinaryOp {
     LessEqual,
     Greater,
     GreaterEqual,
+    In,
     And,
     Or,
 };
@@ -157,7 +158,7 @@ struct Node {
     // Statement fields.
     std::string a;  // cursor action / mouse button / key chord / variable name
     std::string b;  // mouse action / key action / clip action
-    std::string c;  // hold token
+    std::string c;  // hold token / second `for` loop variable (index or map value)
     SetOp set_op = SetOp::Assign;  // `set` assignment operator
     std::vector<ExprPtr> exprs;
     bool has_duration = false;

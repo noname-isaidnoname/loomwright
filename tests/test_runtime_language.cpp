@@ -929,6 +929,90 @@ TEST_CASE(map_operations_report_clear_errors) {
     CHECK_TRUE(expression_error("values(1)").contains("values() expects a map, got int"));
 }
 
+TEST_CASE(in_operator_checks_list_map_and_text_membership) {
+    CHECK_EQ(eval_expression("2 in [1, 2]").to_string(), std::string("true"));
+    CHECK_EQ(eval_expression("3 in [1, 2]").to_string(), std::string("false"));
+    CHECK_EQ(eval_expression("[1] in [[1], [2]]").to_string(), std::string("true"));
+    CHECK_EQ(eval_expression("\"a\" in {a: 1}").to_string(), std::string("true"));
+    CHECK_EQ(eval_expression("1 in {\"1\": 2}").to_string(), std::string("true"));
+    CHECK_EQ(eval_expression("\"ell\" in \"hello\"").to_string(), std::string("true"));
+    CHECK_EQ(eval_expression("\"z\" in \"hello\"").to_string(), std::string("false"));
+    CHECK_EQ(eval_expression("not (3 in [1, 2])").to_string(), std::string("true"));
+    CHECK_TRUE(expression_error("1 in 2").contains("in requires a list, map, or string on the right, got int"));
+    CHECK_TRUE(expression_error("1 in \"123\"").contains("in on a string requires a string on the left, got int"));
+}
+
+TEST_CASE(in_remains_usable_as_a_variable_name) {
+    const auto result = run_statements(R"LOOMWRIGHT(
+        set in = 2
+        set doubled = in * 2
+        set found = in in [1, 2]
+        set m = {in: 3}
+        set value = m["in"]
+    )LOOMWRIGHT");
+    CHECK_TRUE(result.error.empty());
+    CHECK_EQ(result.variables.at("doubled").to_string(), std::string("4"));
+    CHECK_EQ(result.variables.at("found").to_string(), std::string("true"));
+    CHECK_EQ(result.variables.at("value").to_string(), std::string("3"));
+}
+
+TEST_CASE(for_loops_bind_indices_and_map_values) {
+    const auto result = run_statements(R"LOOMWRIGHT(
+        set items = ["a", "b"]
+        set visited = ""
+        for index, item in items {
+            set visited = visited + str(index) + item + ","
+        }
+        set m = {x: 10, y: 20}
+        set pairs = ""
+        for key, value in m {
+            set pairs = pairs + key + "=" + str(value) + ";"
+        }
+    )LOOMWRIGHT");
+    CHECK_TRUE(result.error.empty());
+    CHECK_EQ(result.variables.at("visited").to_string(), std::string("0a,1b,"));
+    CHECK_EQ(result.variables.at("pairs").to_string(), std::string("x=10;y=20;"));
+}
+
+TEST_CASE(indexed_loops_iterate_a_snapshot) {
+    const auto result = run_statements(R"LOOMWRIGHT(
+        set items = [1, 2]
+        set seen = ""
+        for index, item in items {
+            set seen = seen + str(index) + ":" + str(item) + ","
+            call append(items, 99)
+        }
+        set m = {a: 1, b: 2}
+        set pairs = ""
+        for key, value in m {
+            set pairs = pairs + key + ":" + str(value) + ","
+            call map_set(m, key, 99)
+        }
+        set after = str(m)
+    )LOOMWRIGHT");
+    CHECK_TRUE(result.error.empty());
+    CHECK_EQ(result.variables.at("seen").to_string(), std::string("0:1,1:2,"));
+    CHECK_EQ(result.variables.at("pairs").to_string(), std::string("a:1,b:2,"));
+    CHECK_EQ(result.variables.at("after").to_string(), std::string("{\"a\": 99, \"b\": 99}"));
+}
+
+TEST_CASE(indexed_loops_support_break_and_continue) {
+    const auto result = run_statements(R"LOOMWRIGHT(
+        set seen = ""
+        for index, item in [10, 20, 30, 40] {
+            if index == 1 {
+                continue
+            }
+            if index == 3 {
+                break
+            }
+            set seen = seen + str(item) + ","
+        }
+    )LOOMWRIGHT");
+    CHECK_TRUE(result.error.empty());
+    CHECK_EQ(result.variables.at("seen").to_string(), std::string("10,30,"));
+}
+
 TEST_CASE(break_and_continue_control_loops) {
     const Script script = parse(R"LOOMWRIGHT(
 loom "control" {

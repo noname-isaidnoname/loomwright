@@ -513,7 +513,16 @@ private:
         if (accept("for")) {
             node.stmt = StmtKind::For;
             node.a = expect_kind(TokenKind::Ident).value.to_string();
-            if (accept("=")) {
+            if (accept(",")) {
+                // `for index, item in LIST` / `for key, value in MAP`.
+                node.c = expect_kind(TokenKind::Ident).value.to_string();
+                if (node.c == node.a) {
+                    error("For loop variables must have different names");
+                }
+                expect("in");
+                node.b = "in";
+                node.exprs.push_back(parse_expr());
+            } else if (accept("=")) {
                 node.exprs.push_back(parse_expr());
                 std::string direction = expect_kind(TokenKind::Ident).value.to_string();
                 for (char& c : direction) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -638,6 +647,7 @@ private:
         if (op == "<=") { out = {3, BinaryOp::LessEqual}; return true; }
         if (op == ">") { out = {3, BinaryOp::Greater}; return true; }
         if (op == ">=") { out = {3, BinaryOp::GreaterEqual}; return true; }
+        if (op == "in") { out = {3, BinaryOp::In}; return true; }
         if (op == "+") { out = {4, BinaryOp::Add}; return true; }
         if (op == "-") { out = {4, BinaryOp::Subtract}; return true; }
         if (op == "*") { out = {5, BinaryOp::Multiply}; return true; }
@@ -817,7 +827,12 @@ private:
             left = node;
         }
 
-        while (current().kind == TokenKind::Op && current().value.type == Value::Type::Str) {
+        // `in` stays an ordinary identifier so existing scripts can keep a
+        // variable with that name; it acts as an operator only after a complete
+        // left operand. `and`, `or` and `not` remain lexer keywords.
+        while (current().value.type == Value::Type::Str &&
+               (current().kind == TokenKind::Op ||
+                (current().kind == TokenKind::Ident && current().value.text == "in"))) {
             const std::string op = current().value.text;
             OperatorInfo info{};
             if (!operator_info(op, info)) break;

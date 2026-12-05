@@ -218,7 +218,10 @@ at `kMaxCallDepth = 32`. A single call-free `return` runs directly inside the
 callee frame. A synchronous `return` at the outer level of a longer function
 ends its body directly; nested returns still unwind the enclosing blocks.
 Callers still use the ordinary await boundary.
-Loops cap at `kMaxLoop = 10000`.
+Loops cap at `kMaxLoop = 10000`. A `for ... in` loop builds a snapshot with
+`iteration_snapshot()`; the two-variable form binds a list index or map key
+alongside the element or value, and mutation inside the body cannot disturb the
+current pass.
 
 ### GUI (`src/gui.cpp`, `src/runtime_gui.cpp`)
 

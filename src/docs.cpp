@@ -41,9 +41,9 @@ Syntax rules
 * Blocks use braces. Each action occupies one line; comments begin with #.
 * Strings use single or double quotes. Escape sequences include \\, \n, \t.
 * Durations: 25ms, 0.5s, 2m, 1h. A bare number in a duration position means seconds.
-* Expressions support + - * / %, comparisons, and/or/not, parentheses, variables,
-  literals, function calls, and the ternary `COND ? THEN : ELSE`. Booleans are
-  true and false.
+* Expressions support + - * / %, comparisons, `in`, and/or/not, parentheses,
+  variables, literals, function calls, and the ternary `COND ? THEN : ELSE`.
+  Booleans are true and false.
 
 Values
 ------
@@ -213,13 +213,18 @@ Loops
     for i = 10 downto 1 { ... }     # 10, 9, ... 1
     for i = 1 to 20 step 2 { ... }  # 1, 3, 5, ...
     for item in items { ... }       # every element of a list
+    for index, item in items { ... }  # 0-based index and element
     for key in a_map { ... }        # every key of a map, in insertion order
+    for key, value in a_map { ... } # key and value pairs
     break                          # leave the loop
     continue                       # skip to the next iteration
 
 The loop variable is an ordinary variable and keeps its value after the loop.
-`break` and `continue` work in `for`, `repeat`, and `while` loops. Every loop
-is capped at 10,000 iterations.
+The two-variable form binds a list index or a map key first and the element or
+value second. Iteration walks a snapshot, so adding to a list or changing a map
+inside the body does not disturb the current pass. `break` and `continue` work
+in `for`, `repeat`, and `while` loops. Every loop is capped at 10,000
+iterations.
 
 Lists
 -----
@@ -269,8 +274,9 @@ Maps
     set nums = values(m)             # [1, 2]
     call map_set(m, "c", 3)          # changes m in place; returns the map
     set removed = map_remove(m, "b") # 2; changes m in place
-    for key in m {
-        log key + " = " + str(m[key])
+    set in_map = "a" in m            # membership uses the key's string form
+    for key, value in m {
+        log key + " = " + str(value)
     }
 
 A map literal is `{}` or `{KEY: VALUE, ...}`. A key is a quoted string or a
@@ -332,6 +338,12 @@ without any effect.
 `? :` binds more loosely than every other operator and groups right to left, so
 `a ? b : c ? d : e` means `a ? b : (c ? d : e)`. Use parentheses to group the
 condition or the middle expression when needed.
+
+`VALUE in CONTAINER` is a membership test with comparison precedence. It checks
+list elements with the same equality as `==`, map keys with the same string-form
+coercion as `MAP[KEY]`, and substrings when the container is a string. The right
+operand must be a list, map, or string; write `not (VALUE in CONTAINER)` instead
+of a not-in operator.
 
 Functions: min(a,b,...), max(a,b,...), abs(x), round(x), floor(x), ceil(x),
 sqrt(x), pow(base, exponent), sign(x), gcd(a, b), lcm(a, b), sum(list),
@@ -565,21 +577,23 @@ const std::vector<std::pair<std::string, std::vector<std::string>>>& reference()
           "if EXPR { ... } else if EXPR { ... } else { ... }", "repeat EXPR { ... }",
           "while EXPR { ... }", "for NAME = START to END { ... }", "for NAME = START downto END { ... }",
           "for NAME = START to END step STEP { ... }", "for NAME in LIST_OR_MAP { ... }",
+          "for INDEX, VALUE in LIST { ... }", "for KEY, VALUE in MAP { ... }",
           "break", "continue", "wait DURATION", "assert EXPR", "log EXPR",
           "func NAME(PARAMS) { ... }", "return EXPR"}},
         {"expressions",
          {"COND ? THEN : ELSE (lazy, right-associative)", "a + b", "a - b", "a * b", "a / b", "a % b",
           "a == b", "a != b", "a < b", "a <= b", "a > b", "a >= b",
-          "a and b", "a or b", "not a", "( EXPR )", "MAP[KEY]", "MAP + MAP"}},
+          "VALUE in LIST_OR_MAP_OR_TEXT", "a and b", "a or b", "not a", "( EXPR )",
+          "MAP[KEY]", "MAP + MAP"}},
         {"lists",
          {"[VALUE, ...]", "LIST[INDEX]", "LIST[START:END]", "LIST[START:]", "LIST[:END]", "LIST[:]",
           "len(LIST)", "join(LIST, SEPARATOR)", "split(TEXT, SEPARATOR)", "append(LIST, VALUE)",
           "sort(LIST)", "contains(LIST, VALUE)", "reverse(LIST_OR_TEXT)", "first(LIST)", "last(LIST)",
           "count(LIST, VALUE)"}},
         {"maps",
-         {"{KEY: VALUE, ...}", "{}", "MAP[KEY]", "MAP + MAP", "len(MAP)", "has(MAP, KEY)",
-          "keys(MAP)", "values(MAP)", "map_set(MAP, KEY, VALUE)", "map_remove(MAP, KEY)",
-          "for KEY in MAP { ... }"}},
+         {"{KEY: VALUE, ...}", "{}", "MAP[KEY]", "VALUE in MAP", "MAP + MAP", "len(MAP)",
+          "has(MAP, KEY)", "keys(MAP)", "values(MAP)", "map_set(MAP, KEY, VALUE)",
+          "map_remove(MAP, KEY)", "for KEY in MAP { ... }", "for KEY, VALUE in MAP { ... }"}},
         {"strings",
          {"upper(TEXT)", "lower(TEXT)", "trim(TEXT)", "title(TEXT)", "reverse(TEXT)",
           "starts_with(TEXT, PREFIX)", "ends_with(TEXT, SUFFIX)", "contains(TEXT, NEEDLE)",
@@ -621,7 +635,7 @@ std::string render_docs(const std::string& topic) {
         for (char& c : title) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         std::vector<std::string> lines;
         lines.push_back(title);
-        lines.push_back(std::string(12 + group.first.size(), '='));
+        lines.push_back(std::string(title.size(), '='));
         for (const auto& item : group.second) lines.push_back("  " + item);
         std::string out;
         for (size_t index = 0; index < lines.size(); ++index) {
