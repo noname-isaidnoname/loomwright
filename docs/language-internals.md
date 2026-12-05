@@ -63,16 +63,27 @@ variable raises a runtime error.
 ### Expressions
 
 `Expr::Kind` in `src/ast.hpp`: `Literal`, `Variable`, `Unary`, `Binary`,
-`Call`, `List`, `Index`, `Slice`, `Conditional`. Operators are `+ - * / %`,
-comparisons, `and`/`or` (also `&&`/`||`), unary `-`/`+`/`not`/`!`, parentheses,
-the ternary `COND ? THEN : ELSE`, and the list subscript/slice postfixes. The
-ternary is the lowest-precedence operator and right-associative; its `args`
-hold `[condition, then, else]`. Both `eval()` and `eval_pure()` evaluate the
+`Call`, `List`, `Map`, `Index`, `Slice`, `Conditional`. Operators are
+`+ - * / %`, comparisons, `and`/`or` (also `&&`/`||`), unary `-`/`+`/`not`/`!`,
+parentheses, the ternary `COND ? THEN : ELSE`, the list subscript/slice
+postfixes, map indexing and `MAP + MAP` merging. The ternary is the
+lowest-precedence operator and right-associative; its `args` hold
+`[condition, then, else]`. Both `eval()` and `eval_pure()` evaluate the
 condition first and then only the selected arm, so an unselected arm with side
 effects or a waiting call never runs.
 `propagate_argument_flags()` marks the whole node `may_wait`/not `call_free`
-when any of the three children is, which keeps the coroutine and borrow paths
-correct.
+when any child is, which keeps the coroutine and borrow paths correct.
+
+A map literal is an `Expr::Kind::Map` whose `args` alternate `[key0, value0,
+key1, value1, ...]`. Each key is a string `Literal` (a quoted string or a bare
+identifier taken exactly as written) and each value is a full expression, so a
+map literal may wait. `Value::of_map()` deduplicates entries: the first
+insertion position is kept and the last value wins. In both evaluators a map
+index is an `Index` node like a list index; the key is the index value's
+`to_string()` and a missing key returns `none` instead of raising. `MAP + MAP`
+builds a fresh merged `MapBox` (left order, right values win, new right keys
+appended). `for key in MAP` snapshots the keys in insertion order.
+`apply_slice()` still accepts lists only.
 
 A subscript `LIST[INDEX]` stays an `Index` node with `[base, index]` in `args`.
 When a top-level `:` appears inside the brackets the parser builds a `Slice`
@@ -97,19 +108,23 @@ result is independent of the source list.
   `has_duration`, `duration`, `body`, `otherwise`, `line`, `column`).
 - `Expr` — expression tree; `ExprPtr` is a `shared_ptr`. `line` and `column`
   locate the token that starts the node; a subscript uses its first bound and a
-  slice with an omitted first bound uses the `[` token.
+  slice with an omitted first bound uses the `[` token. A `Map` node keeps
+  alternating key/value arguments.
 - `Function` — name, params, body, `line`, `column`.
 - `GuiPanel` / `GuiWidget` — persistent panel declarations with source lines and
   columns.
 - `Remap` — source and target key/chord, plus its declaration line and column.
-- `Value` — int/double/bool/string/list/none with `repr`/`str` formatting and
-  truthiness. `str()` prints `none`, `true`, `false`, the number, the string
-  itself, or a bracketed list; `repr()` additionally quotes and escapes
-  strings. Floats use the shortest round-trip text (`1.5`, `1.0`, `1e+16`).
-  Falsy values are `none`, `false`, `0`, `0.0`, `""`, and the empty list `[]`;
-  everything else is truthy. `ListBox::empty()` means "no list storage", which
-  is distinct from an empty list: `Value::of_list({})` has storage with zero
-  elements and is falsy. `Value::truthy()` uses `items.values().empty()`.
+- `Value` — int/double/bool/string/list/map/none with `repr`/`str` formatting
+  and truthiness. `str()` prints `none`, `true`, `false`, the number, the
+  string itself, a bracketed list, or an ordered map `{"key": value, ...}`;
+  `repr()` additionally quotes and escapes strings. Floats use the shortest
+  round-trip text (`1.5`, `1.0`, `1e+16`). Falsy values are `none`, `false`,
+  `0`, `0.0`, `""`, the empty list `[]`, and the empty map `{}`; everything
+  else is truthy. `ListBox::empty()` and `MapBox::empty()` mean "no storage",
+  which is distinct from an empty container: `Value::of_list({})` and
+  `Value::of_map({})` allocate storage with zero elements and are falsy.
+  `value_equals()` compares maps by key/value regardless of insertion order;
+  list order still matters.
 
 ## Statement dispatch
 
@@ -148,6 +163,8 @@ comparing spellings while a script runs. Current groups:
 - Strings: `upper`, `lower`, `trim`, `title`, `reverse`, `starts_with`,
   `ends_with`, `contains`, `replace`, `substr`, `index_of`.
 - Lists: `join`, `split`, `append`, `sort`, `reverse`, `first`, `last`, `count`.
+- Maps: `has`, `keys`, `values`, `map_set`, `map_remove`; `len` also accepts a
+  map.
 - Runtime state: `key_down`, `mouse_held`, `suspend_hotkeys`,
   `hotkeys_suspended`, `set_hotkey_enabled`, `hotkey_enabled`, `screen_width`,
   `screen_height`.
@@ -203,4 +220,5 @@ Implement `warp`, `move`, `button`, `key`, `type_text`, `scroll`, `close`, and
 builtin arity, hold-token balance, `break`/`continue`/`return` placement,
 remap conflicts, GUI IDs, and warns when `/dev/uinput` is not writable. It runs
 before any device is opened. `--check` collects diagnostics and returns 2 on
-errors; it never opens input devices or requires permissions.
+errors; it never opens input devices or requires permissions. A directory PATH
+is scanned non-recursively for `*.loom` files in lexicographic order.

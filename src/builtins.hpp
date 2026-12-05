@@ -71,6 +71,11 @@ enum class Builtin : std::uint8_t {
     Sum,
     Title,
     GuiSetVisible,
+    Has,
+    Keys,
+    Values,
+    MapSet,
+    MapRemove,
 };
 
 /// One built-in expression function. `max_args` of -1 means "any number of

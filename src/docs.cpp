@@ -48,19 +48,21 @@ Syntax rules
 Values
 ------
 
-A value is an integer, a float, a boolean, a string, a list, or no value.
-The no value is written `none`; a function without a result returns it.
+A value is an integer, a float, a boolean, a string, a list, an ordered map, or
+no value. The no value is written `none`; a function without a result returns
+it.
 
     log 1          # 1
     log 1.5        # 1.5
     log true       # true
     log "text"     # text
     log [1, 2]     # [1, 2]
+    log {"name": "Ada", "age": 36}   # {"name": "Ada", "age": 36}
 
 `str(x)` is the plain text of a value and `bool(x)` its truthiness. A float
 keeps a fractional part in its text, so `str(1.0)` is `1.0`. The false values
-are 0, 0.0, false, "", the empty list `[]`, and no value; everything else is
-true.
+are 0, 0.0, false, "", the empty list `[]`, the empty map `{}`, and no value;
+everything else is true.
 
 Event triggers
 --------------
@@ -211,6 +213,7 @@ Loops
     for i = 10 downto 1 { ... }     # 10, 9, ... 1
     for i = 1 to 20 step 2 { ... }  # 1, 3, 5, ...
     for item in items { ... }       # every element of a list
+    for key in a_map { ... }        # every key of a map, in insertion order
     break                          # leave the loop
     continue                       # skip to the next iteration
 
@@ -248,6 +251,42 @@ the base is known to be a list, and may call functions or wait. The result owns
 its own storage, so a later `call append` or `set ... +=` on it never changes
 the source list.
 
+Maps
+----
+
+    set person = {"full name": "Ada", age: 36}
+    set empty = {}
+    set name = person["full name"]   # "Ada"
+    set missing = person["missing"]  # none; a missing key is not an error
+    set age = person["age"]          # 36
+    set one = {"1": "one"}[1]        # scalar keys use their string form
+
+    set m = {a: 1, b: 2}
+    set merged = m + {b: 20, c: 30}  # {"a": 1, "b": 20, "c": 30}
+    set count = len(m)               # 2
+    set found = has(m, "a")          # true
+    set names = keys(m)              # ["a", "b"]
+    set nums = values(m)             # [1, 2]
+    call map_set(m, "c", 3)          # changes m in place; returns the map
+    set removed = map_remove(m, "b") # 2; changes m in place
+    for key in m {
+        log key + " = " + str(m[key])
+    }
+
+A map literal is `{}` or `{KEY: VALUE, ...}`. A key is a quoted string or a
+bare identifier taken exactly as written; values are full expressions that may
+call functions or wait. Maps are ordered: literal order, `keys`, `values`,
+`for key in MAP`, and the text form follow insertion order. A duplicate key in
+a literal keeps the first insertion position and the last value wins.
+
+`MAP[KEY]` looks up the key's string form (`m[1]` reads key `"1"`) and returns
+`none` when the key is absent; it never raises for a missing key. `MAP + MAP`
+returns a new map: left keys keep their positions, right values replace
+matching keys, and new right keys are appended. Neither operand changes. Other
+operators on maps are errors, and slicing still requires a list. `map_set` and
+`map_remove` mutate the shared map storage, so every copy of the variable sees
+the change; `map_remove` returns the removed value or `none`.
+
 Functions
 ---------
 
@@ -281,13 +320,15 @@ created with `set` or `clip read into`.
 A `set` can also update an existing variable with `+=`, `-=`, `*=`, `/=` or
 `%=`. `set NAME += EXPR` reads the current value, applies the same operator as
 the `+` expression and writes the result back, so string and list `+=`
-concatenate and `%=` uses the same remainder rule. The variable must already
-exist; a compound assignment to an undefined name is a runtime error.
+concatenate, map `+=` merges like `MAP + MAP`, and `%=` uses the same remainder
+rule. The variable must already exist; a compound assignment to an undefined
+name is a runtime error.
 
 The ternary expression `COND ? THEN : ELSE` uses the same truthiness as `if`:
-0, 0.0, false, "", the empty list `[]`, and no value are false; everything
-else is true. It is **lazy**: only the selected arm is evaluated, so an
-unselected arm can contain a failing or waiting function without any effect.
+0, 0.0, false, "", the empty list `[]`, the empty map `{}`, and no value are
+false; everything else is true. It is **lazy**: only the selected arm is
+evaluated, so an unselected arm can contain a failing or waiting function
+without any effect.
 `? :` binds more loosely than every other operator and groups right to left, so
 `a ? b : c ? d : e` means `a ? b : (c ? d : e)`. Use parentheses to group the
 condition or the middle expression when needed.
@@ -300,8 +341,10 @@ screen_width(), screen_height(), active_window_title(), active_window_class(),
 active_window_process(), active_window_pid(), gui_alert("text"), gui_input("label"),
 gui_confirm("question"), suspend_hotkeys(true), hotkeys_suspended(),
 set_hotkey_enabled("F8", false), hotkey_enabled("F8"), is_number(value),
-gui_value(id), gui_set_text(id, text), gui_set_visible(title, boolean). The
-screen_width/screen_height variables are also available without parentheses.
+gui_value(id), gui_set_text(id, text), gui_set_visible(title, boolean),
+has(map, key), keys(map), values(map), map_set(map, key, value),
+map_remove(map, key). The screen_width/screen_height variables are also
+available without parentheses.
 Use `call gui_alert("done")` and `call set_hotkey_enabled("F8", false)` when the
 function only performs an action and produces no useful value.
 
@@ -334,6 +377,12 @@ input, even when the variable is copied; `first` and `last` return an element
 without removing it, and `count` uses the same equality as `==` (numeric types
 compare by value, lists by elements). `first`, `last` and `avg` require a
 non-empty list.
+
+Map functions: len(map), has(map, key), keys(map), values(map),
+map_set(map, key, value), map_remove(map, key). `map_set` changes the map in
+place and returns it; `map_remove` changes it in place and returns the removed
+value or `none`. `keys` and `values` return fresh lists in insertion order, and
+`has` uses the key's string form like `MAP[KEY]`.
 
 The checker rejects a call to a function that does not exist, so a typo is
 reported by `loomwright --check` instead of failing at runtime.
@@ -386,8 +435,10 @@ Safety and runtime behavior
   releasing held keys. Timers, app-start blocks, panic and `remap` declarations
   are not suspended. Use `call set_hotkey_enabled("F8", false)` for one binding.
 * `--check` parses and statically checks a script without opening input devices.
-  Diagnostics print as `path:line:column` with the offending source line and a
-  caret; parse errors use the same excerpt.
+  Its PATH may be a `.loom` file or a directory; a directory is scanned
+  non-recursively for `*.loom` files in lexicographic order. Diagnostics print
+  as `path:line:column` with the offending source line and a caret; parse
+  errors use the same excerpt.
 * Panels use native Wayland in a Wayland session when built with GTK3 and
   wayland-client; otherwise auto uses X11/Xwayland. Explicit "wayland" and
   "x11" require their respective displays. The standalone picker detects the
@@ -513,18 +564,22 @@ const std::vector<std::pair<std::string, std::vector<std::string>>>& reference()
           "set NAME /= EXPR", "set NAME %= EXPR",
           "if EXPR { ... } else if EXPR { ... } else { ... }", "repeat EXPR { ... }",
           "while EXPR { ... }", "for NAME = START to END { ... }", "for NAME = START downto END { ... }",
-          "for NAME = START to END step STEP { ... }", "for NAME in LIST { ... }",
+          "for NAME = START to END step STEP { ... }", "for NAME in LIST_OR_MAP { ... }",
           "break", "continue", "wait DURATION", "assert EXPR", "log EXPR",
           "func NAME(PARAMS) { ... }", "return EXPR"}},
         {"expressions",
          {"COND ? THEN : ELSE (lazy, right-associative)", "a + b", "a - b", "a * b", "a / b", "a % b",
           "a == b", "a != b", "a < b", "a <= b", "a > b", "a >= b",
-          "a and b", "a or b", "not a", "( EXPR )"}},
+          "a and b", "a or b", "not a", "( EXPR )", "MAP[KEY]", "MAP + MAP"}},
         {"lists",
          {"[VALUE, ...]", "LIST[INDEX]", "LIST[START:END]", "LIST[START:]", "LIST[:END]", "LIST[:]",
           "len(LIST)", "join(LIST, SEPARATOR)", "split(TEXT, SEPARATOR)", "append(LIST, VALUE)",
           "sort(LIST)", "contains(LIST, VALUE)", "reverse(LIST_OR_TEXT)", "first(LIST)", "last(LIST)",
           "count(LIST, VALUE)"}},
+        {"maps",
+         {"{KEY: VALUE, ...}", "{}", "MAP[KEY]", "MAP + MAP", "len(MAP)", "has(MAP, KEY)",
+          "keys(MAP)", "values(MAP)", "map_set(MAP, KEY, VALUE)", "map_remove(MAP, KEY)",
+          "for KEY in MAP { ... }"}},
         {"strings",
          {"upper(TEXT)", "lower(TEXT)", "trim(TEXT)", "title(TEXT)", "reverse(TEXT)",
           "starts_with(TEXT, PREFIX)", "ends_with(TEXT, SUFFIX)", "contains(TEXT, NEEDLE)",
@@ -537,7 +592,8 @@ const std::vector<std::pair<std::string, std::vector<std::string>>>& reference()
           "screen_height", "active_window_title", "active_window_class", "active_window_process",
           "active_window_pid", "gui_alert", "gui_input", "gui_confirm", "suspend_hotkeys",
           "hotkeys_suspended", "set_hotkey_enabled", "hotkey_enabled", "is_number",
-          "gui_value", "gui_set_text", "gui_set_visible"}},
+          "gui_value", "gui_set_text", "gui_set_visible", "has", "keys", "values", "map_set",
+          "map_remove"}},
     };
     return table;
 }

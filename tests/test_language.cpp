@@ -8,6 +8,7 @@
 #include "builtins.hpp"
 #include "checker.hpp"
 #include "docs.hpp"
+#include "errors.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "value.hpp"
@@ -505,6 +506,106 @@ TEST_CASE(value_truthiness_treats_empty_list_as_false) {
     CHECK_TRUE(!Value::of_list({}).items.empty());
     CHECK_TRUE(Value::of_list({}).list_items().empty());
     CHECK_EQ(Value::of_list({}).repr(), std::string("[]"));
+}
+
+TEST_CASE(values_format_and_compare_ordered_maps) {
+    const Value map = Value::of_map({{"name", Value::of_str("Ada")}, {"age", Value::of_int(36)}});
+    CHECK_EQ(map.to_string(), std::string("{\"name\": \"Ada\", \"age\": 36}"));
+    CHECK_EQ(map.repr(), std::string("{\"name\": \"Ada\", \"age\": 36}"));
+    CHECK_EQ(Value::of_map({}).to_string(), std::string("{}"));
+    CHECK_TRUE(!Value::of_map({}).truthy());
+    CHECK_TRUE(map.truthy());
+    CHECK_TRUE(!Value::of_map({}).entries.empty());
+    CHECK_TRUE(Value::of_map({}).map_items().empty());
+
+    // Last value wins, the first insertion position is kept.
+    const Value duplicate =
+        Value::of_map({{"a", Value::of_int(1)}, {"b", Value::of_int(2)}, {"a", Value::of_int(3)}});
+    CHECK_EQ(duplicate.repr(), std::string("{\"a\": 3, \"b\": 2}"));
+
+    // Equality ignores insertion order and compares nested containers.
+    const Value nested = Value::of_map(
+        {{"items", Value::of_list({Value::of_map({{"x", Value::of_int(2)}})})},
+         {"a", Value::of_int(1)}});
+    const Value reordered = Value::of_map(
+        {{"a", Value::of_int(1)},
+         {"items", Value::of_list({Value::of_map({{"x", Value::of_int(2)}})})}});
+    CHECK_TRUE(value_equals(nested, reordered));
+    const Value changed = Value::of_map(
+        {{"a", Value::of_int(1)},
+         {"items", Value::of_list({Value::of_map({{"x", Value::of_int(9)}})})}});
+    CHECK_TRUE(!value_equals(nested, changed));
+    CHECK_TRUE(!value_equals(Value::of_map({}), Value::of_list({})));
+}
+
+TEST_CASE(map_values_reject_numeric_conversion) {
+    bool integer_threw = false;
+    try {
+        (void)Value::of_map({}).as_int();
+    } catch (const RuntimeErrorLoomwright& error) {
+        integer_threw = std::string(error.what()).contains("cannot convert a map to an integer");
+    }
+    CHECK_TRUE(integer_threw);
+
+    bool number_threw = false;
+    try {
+        (void)Value::of_map({}).as_double();
+    } catch (const RuntimeErrorLoomwright& error) {
+        number_threw = std::string(error.what()).contains("cannot convert a map to a number");
+    }
+    CHECK_TRUE(number_threw);
+}
+
+TEST_CASE(parses_map_literals) {
+    const auto empty = expression_of("{}");
+    CHECK_TRUE(empty->kind == Expr::Kind::Map);
+    CHECK_EQ(empty->args.size(), static_cast<size_t>(0));
+
+    const auto map = expression_of("{\"full name\": \"Ada\", age: 36, nested: {ok: true}}");
+    CHECK_TRUE(map->kind == Expr::Kind::Map);
+    CHECK_EQ(map->args.size(), static_cast<size_t>(6));
+    CHECK_EQ(map->args.at(0)->literal.text, std::string("full name"));
+    CHECK_EQ(map->args.at(1)->literal.to_string(), std::string("Ada"));
+    CHECK_EQ(map->args.at(2)->literal.text, std::string("age"));
+    CHECK_EQ(map->args.at(3)->literal.to_string(), std::string("36"));
+    CHECK_EQ(map->args.at(4)->literal.text, std::string("nested"));
+    CHECK_TRUE(map->args.at(5)->kind == Expr::Kind::Map);
+    CHECK_EQ(map->args.at(5)->args.at(0)->literal.text, std::string("ok"));
+
+    // Bare keys keep their spelling.
+    const auto bare = expression_of("{FullName: 1}");
+    CHECK_EQ(bare->args.at(0)->literal.text, std::string("FullName"));
+
+    // A user-function value propagates the waiting and call-free flags.
+    const auto waiting = expression_of("{x: waiting_value()}");
+    CHECK_TRUE(waiting->may_wait);
+    CHECK_TRUE(!waiting->call_free);
+
+    // Map literals only appear in expression position: the braces of an if
+    // body still open a block after the condition.
+    const Script blocks = parse(R"LOOMWRIGHT(
+loom "blocks" {
+    when app starts {
+        set map = {a: 1}
+        if map {
+            log "yes"
+        }
+    }
+}
+)LOOMWRIGHT");
+    CHECK_EQ(blocks.events.at(0).body.at(1).kind_name(), std::string("if"));
+    CHECK_EQ(blocks.events.at(0).body.at(1).body.size(), static_cast<size_t>(1));
+}
+
+TEST_CASE(rejects_malformed_map_literals) {
+    CHECK_THROWS(parse(R"LOOMWRIGHT(loom "bad" { when app starts { set m = {a 1} } })LOOMWRIGHT"),
+                 ParseError);
+    CHECK_THROWS(parse(R"LOOMWRIGHT(loom "bad" { when app starts { set m = {a: 1 b: 2} } })LOOMWRIGHT"),
+                 ParseError);
+    CHECK_THROWS(parse(R"LOOMWRIGHT(loom "bad" { when app starts { set m = {1: 2} } })LOOMWRIGHT"),
+                 ParseError);
+    CHECK_THROWS(parse(R"LOOMWRIGHT(loom "bad" { when app starts { set m = {a: 1, } } })LOOMWRIGHT"),
+                 ParseError);
 }
 
 TEST_CASE(parses_list_literals_and_subscripts) {

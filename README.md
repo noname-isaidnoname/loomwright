@@ -103,7 +103,7 @@ A script path without an extension receives `.loom`.
 
 ```text
 loomwright --init <script-name> [--force]
-loomwright --check <script-path>
+loomwright --check <script-path-or-dir>
 loomwright --run <script-path> [--dry-run] [--input-device /dev/input/eventN]
            [--input-mode auto|direct|broker]
                 [--output-backend auto|ydotool|uinput] [--screen-size WxH]
@@ -117,7 +117,7 @@ loomwright --doctor
 loomwright --version
 ```
 
-- `--check` does static checking only; it does not open input devices or start the runtime. It rejects unknown function names, wrong argument counts, `break` outside a loop, and `return` outside a function. Diagnostics are printed as `path:line:column: error: message` with the offending source line and a caret under the column; parse errors use the same excerpt.
+- `--check` does static checking only; it does not open input devices or start the runtime. Its PATH may be a `.loom` file or a directory; a directory is scanned non-recursively for `*.loom` files in lexicographic order, and the run ends with a summary such as `Checked 4 script(s): 3 ok, 1 with errors.` It rejects unknown function names, wrong argument counts, `break` outside a loop, and `return` outside a function. Diagnostics are printed as `path:line:column: error: message` with the offending source line and a caret under the column; parse errors use the same excerpt.
 - `--get-mouse-pos` uses a native Wayland overlay in a Wayland session (built with GTK3/wayland-client) and X11/Xwayland otherwise. `--doctor` shows which backend and active-window sources this environment has.
 - `--run` refuses scripts with checker errors. Use `--dry-run` to log output actions without injecting them (live key listening still needs evdev permissions).
 - `--broker` reports the connected scripts, watched devices, claimed keys and conflicts of the shared input broker. It does not start the broker or change any claims.
@@ -214,7 +214,7 @@ loom "sample" {
 }
 ```
 
-Run `loomwright --docs` for the full guide. Useful topics: `events`, `pointer`, `mouse`, `keyboard`, `input`, `desktop`, `flow`, `expressions`, `lists`, `strings`, `functions`, `ahk`.
+Run `loomwright --docs` for the full guide. Useful topics: `events`, `pointer`, `mouse`, `keyboard`, `input`, `desktop`, `flow`, `expressions`, `lists`, `maps`, `strings`, `functions`, `ahk`.
 
 | Area | Highlights |
 |---|---|
@@ -224,7 +224,7 @@ Run `loomwright --docs` for the full guide. Useful topics: `events`, `pointer`, 
 | Keyboard | press/free/tap chords, `type`, AHK-style `send`, native `remap`, `consume key` |
 | Desktop | scroll, clipboard, notifications, opt-in launch, active-window queries, GUI dialogs/panels |
 | Flow | variables, compound `set` (`+=`, `-=`, `*=`, `/=`, `%=`), `COND ? THEN : ELSE`, if/else if, for/repeat/while, break/continue, wait, assert, log |
-| Data | lists with literals, indexing and slicing, `split`/`join`/`sort`/`append`/`reverse`/`count`, string helpers, `sum`/`avg` |
+| Data | lists with literals, indexing and slicing, `split`/`join`/`sort`/`append`/`reverse`/`count`, ordered maps with literals, indexing, `has`/`keys`/`values`/`map_set`/`map_remove` and `+` merging, string helpers, `sum`/`avg` |
 | Functions | user-defined `func` with parameters and `return` |
 
 ### Expressions
@@ -236,7 +236,7 @@ set picked = enabled ? first(items) : last(items)  # only one arm runs
 
 `COND ? THEN : ELSE` uses the same truthiness as `if`, evaluates only the
 selected arm, and groups right to left. The false values are `0`, `0.0`,
-`false`, `""`, `[]`, and `none`; everything else is true. See
+`false`, `""`, `[]`, `{}`, and `none`; everything else is true. See
 `loomwright --docs expressions` for the full operator list.
 
 ### Lists
@@ -269,6 +269,36 @@ read lists without changing them. Math helpers include `pow(base, exp)`,
 `title(text)` title-cases ASCII letters. Run `loomwright --docs functions` for
 the exact semantics and edge cases.
 
+### Maps
+
+```loom
+set person = {"full name": "Ada", age: 36}
+set empty = {}
+set name = person["full name"]   # "Ada"
+set missing = person["missing"]  # none; a missing key is not an error
+set age = person["age"]          # 36
+
+set m = {a: 1, b: 2}
+set merged = m + {b: 20, c: 30}  # {"a": 1, "b": 20, "c": 30}
+call map_set(m, "c", 3)          # changes m in place
+set removed = map_remove(m, "b") # 2; changes m in place
+set count = len(m)
+set has_a = has(m, "a")
+set names = keys(m)              # insertion order
+set nums = values(m)
+for key in m {
+    log key + " = " + str(m[key])
+}
+```
+
+A key is a quoted string or a bare identifier taken exactly as written. Values
+are full expressions and may call functions or wait. Maps are ordered:
+literals, `keys`, `values`, iteration and the text form all follow insertion
+order. A duplicate key in a literal keeps its first position and the last value
+wins. `MAP + MAP` returns a fresh map (left order, right values win, new right
+keys appended) and does not mutate either operand; `set m += {...}` uses the
+same merge. Slicing still requires a list.
+
 ### Loops and functions
 
 ```loom
@@ -283,6 +313,10 @@ for item in items {
     log item
 }
 
+for key in person {
+    log key
+}
+
 func double(x) {
     return x * 2
 }
@@ -292,7 +326,8 @@ set value += 8           # 50; also -=, *=, /= and %=
 
 `set NAME += EXPR` (and the other compound forms) reads the current value,
 applies the same operator as the matching expression, and writes the result
-back. The variable must already exist; string and list `+=` concatenate.
+back. The variable must already exist; string and list `+=` concatenate, and
+map `+=` merges like `MAP + MAP`.
 
 `break` and `continue` work in `for`, `repeat`, and `while` loops. A `func`
 declaration lives at the top level of the `loom` block. A function has its own

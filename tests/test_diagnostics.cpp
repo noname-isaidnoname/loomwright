@@ -4,6 +4,7 @@
 #include <fstream>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "checker.hpp"
@@ -22,6 +23,40 @@ struct TemporaryScript {
         std::filesystem::remove(path, error);
     }
 };
+
+struct TemporaryDirectory {
+    std::filesystem::path path;
+
+    explicit TemporaryDirectory(std::filesystem::path directory) : path(std::move(directory)) {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+        std::filesystem::create_directories(path, error);
+    }
+
+    ~TemporaryDirectory() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+
+void write_script(const std::filesystem::path& path, const std::string& source) {
+    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+    stream << source;
+}
+
+const char* const kGoodScript = R"LOOMWRIGHT(loom "good" {
+    when app starts {
+        log "ok"
+    }
+}
+)LOOMWRIGHT";
+
+const char* const kBadScript = R"LOOMWRIGHT(loom "bad" {
+    when app starts {
+        key NOTAKEY tap
+    }
+}
+)LOOMWRIGHT";
 
 }  // namespace
 
@@ -179,4 +214,69 @@ TEST_CASE(cli_check_prints_a_source_excerpt) {
     CHECK_TRUE(captured.out.contains(path.string() + ":3:9:"));
     CHECK_TRUE(captured.out.contains("key NOTAKEY tap"));
     CHECK_TRUE(captured.out.ends_with("\n      |         ^\n"));
+}
+
+TEST_CASE(cli_check_directory_reports_mixed_scripts) {
+    TemporaryDirectory directory(std::filesystem::temp_directory_path() /
+                                  ("loomwright-check-mixed-" + std::to_string(::getpid())));
+    const std::filesystem::path good = directory.path / "a_good.loom";
+    const std::filesystem::path bad = directory.path / "b_bad.loom";
+    write_script(good, kGoodScript);
+    write_script(bad, kBadScript);
+
+    const auto captured = loomwright_test::capture_output([&]() {
+        return run_cli({"--check", directory.path.string()});
+    });
+    CHECK_EQ(captured.code, 2);
+    CHECK_TRUE(captured.out.contains(good.string() + ": ok:"));
+    CHECK_TRUE(captured.out.contains("OK: " + good.string() + " (good)"));
+    CHECK_TRUE(captured.out.contains(bad.string() + ":3:9:"));
+    CHECK_TRUE(captured.out.contains("Checked 2 script(s): 1 ok, 1 with errors."));
+}
+
+TEST_CASE(cli_check_directory_reports_all_clean) {
+    TemporaryDirectory directory(std::filesystem::temp_directory_path() /
+                                  ("loomwright-check-clean-" + std::to_string(::getpid())));
+    const std::filesystem::path first = directory.path / "a.loom";
+    const std::filesystem::path second = directory.path / "b.loom";
+    write_script(first, kGoodScript);
+    write_script(second, kGoodScript);
+
+    const auto captured = loomwright_test::capture_output([&]() {
+        return run_cli({"--check", directory.path.string()});
+    });
+    CHECK_EQ(captured.code, 0);
+    CHECK_TRUE(captured.out.contains("OK: " + first.string() + " (good)"));
+    CHECK_TRUE(captured.out.contains("OK: " + second.string() + " (good)"));
+    CHECK_TRUE(captured.out.contains("Checked 2 script(s): 2 ok, 0 with errors."));
+}
+
+TEST_CASE(cli_check_directory_rejects_an_empty_directory) {
+    TemporaryDirectory directory(std::filesystem::temp_directory_path() /
+                                  ("loomwright-check-empty-" + std::to_string(::getpid())));
+
+    const auto captured = loomwright_test::capture_output([&]() {
+        return run_cli({"--check", directory.path.string()});
+    });
+    CHECK_EQ(captured.code, 2);
+    CHECK_TRUE(captured.err.contains("no .loom scripts found in directory " + directory.path.string()));
+}
+
+TEST_CASE(cli_check_directory_ignores_nested_files) {
+    TemporaryDirectory directory(std::filesystem::temp_directory_path() /
+                                  ("loomwright-check-nested-" + std::to_string(::getpid())));
+    const std::filesystem::path good = directory.path / "top.loom";
+    write_script(good, kGoodScript);
+    const std::filesystem::path nested_directory = directory.path / "nested";
+    std::error_code error;
+    std::filesystem::create_directories(nested_directory, error);
+    write_script(nested_directory / "hidden.loom", kBadScript);
+
+    const auto captured = loomwright_test::capture_output([&]() {
+        return run_cli({"--check", directory.path.string()});
+    });
+    CHECK_EQ(captured.code, 0);
+    CHECK_TRUE(captured.out.contains("Checked 1 script(s): 1 ok, 0 with errors."));
+    CHECK_TRUE(!captured.out.contains("hidden.loom"));
+    CHECK_TRUE(!captured.err.contains("hidden.loom"));
 }

@@ -13,7 +13,7 @@ namespace {
 /// these ids; anything else is a user-defined function or an error reported
 /// by the checker. Sorted by name for the binary search; static_asserts guard
 /// the invariant.
-constexpr std::array<BuiltinInfo, 59> kBuiltins = {{
+constexpr std::array<BuiltinInfo, 64> kBuiltins = {{
     {"abs", Builtin::Abs, 1, 1},
     {"active_window_class", Builtin::ActiveWindowClass, 0, 0},
     {"active_window_pid", Builtin::ActiveWindowPid, 0, 0},
@@ -38,6 +38,7 @@ constexpr std::array<BuiltinInfo, 59> kBuiltins = {{
     {"gui_set_text", Builtin::GuiSetText, 2, 2},
     {"gui_set_visible", Builtin::GuiSetVisible, 2, 2},
     {"gui_value", Builtin::GuiValue, 1, 1},
+    {"has", Builtin::Has, 2, 2},
     {"hotkey_enabled", Builtin::HotkeyEnabled, 1, 1},
     {"hotkeys_suspended", Builtin::HotkeysSuspended, 0, 0},
     {"index_of", Builtin::IndexOf, 2, 2},
@@ -45,10 +46,13 @@ constexpr std::array<BuiltinInfo, 59> kBuiltins = {{
     {"is_number", Builtin::IsNumber, 1, 1},
     {"join", Builtin::Join, 2, 2},
     {"key_down", Builtin::KeyDown, 1, 1},
+    {"keys", Builtin::Keys, 1, 1},
     {"last", Builtin::Last, 1, 1},
     {"lcm", Builtin::Lcm, 2, 2},
     {"len", Builtin::Len, 1, 1},
     {"lower", Builtin::Lower, 1, 1},
+    {"map_remove", Builtin::MapRemove, 2, 2},
+    {"map_set", Builtin::MapSet, 3, 3},
     {"max", Builtin::Max, 1, -1},
     {"min", Builtin::Min, 1, -1},
     {"mouse_held", Builtin::MouseHeld, 1, 1},
@@ -73,6 +77,7 @@ constexpr std::array<BuiltinInfo, 59> kBuiltins = {{
     {"title", Builtin::Title, 1, 1},
     {"trim", Builtin::Trim, 1, 1},
     {"upper", Builtin::Upper, 1, 1},
+    {"values", Builtin::Values, 1, 1},
 }};
 
 constexpr bool builtins_sorted() {
@@ -83,7 +88,7 @@ constexpr bool builtins_sorted() {
 }
 
 static_assert(builtins_sorted(), "the builtin table must stay sorted by name");
-static_assert(kBuiltins.size() == static_cast<size_t>(std::to_underlying(Builtin::GuiSetVisible)),
+static_assert(kBuiltins.size() == static_cast<size_t>(std::to_underlying(Builtin::MapRemove)),
               "every Builtin enumerator except None has a table row");
 
 constexpr bool builtin_ids_unique() {

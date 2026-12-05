@@ -402,7 +402,7 @@ TEST_CASE(slice_rejects_non_list_bases_and_keeps_index_errors) {
     CHECK_EQ(result.variables.at("counter").to_string(), std::string("[]"));
 
     // Ordinary indexing errors are unchanged.
-    CHECK_TRUE(expression_error("42[0]").contains("only a list can be indexed, got int"));
+    CHECK_TRUE(expression_error("42[0]").contains("only a list or map can be indexed, got int"));
     CHECK_TRUE(expression_error("[1, 2][5]").contains("list index out of range"));
     CHECK_TRUE(expression_error("[1, 2][-3]").contains("list index out of range"));
     CHECK_EQ(eval_expression("[1, 2][-1]").to_string(), std::string("2"));
@@ -826,6 +826,107 @@ loom "loops" {
     CHECK_EQ(runtime.variables().at("down").to_string(), std::string("321"));
     CHECK_EQ(runtime.variables().at("stepped").to_string(), std::string("036"));
     CHECK_EQ(runtime.variables().at("seen").to_string(), std::string("xy"));
+}
+
+TEST_CASE(maps_support_indexing_and_scalar_key_coercion) {
+    CHECK_EQ(eval_expression("{a: 1}[\"a\"]").to_string(), std::string("1"));
+    CHECK_EQ(eval_expression("{a: 1}[\"missing\"]").to_string(), std::string("none"));
+    CHECK_EQ(eval_expression("{\"1\": \"one\"}[1]").to_string(), std::string("one"));
+    CHECK_EQ(eval_expression("{true: \"yes\"}[true]").to_string(), std::string("yes"));
+    CHECK_EQ(eval_expression("{a: 1}[\"a\"] + 2").to_string(), std::string("3"));
+    // A duplicate literal key keeps its first position and the last value.
+    CHECK_EQ(eval_expression("{a: 1, b: 2, a: 3}").to_string(), std::string("{\"a\": 3, \"b\": 2}"));
+}
+
+TEST_CASE(map_helpers_and_mutation_are_shared) {
+    const auto result = run_statements(R"LOOMWRIGHT(
+        set m = {a: 1, b: 2}
+        set copy = m
+        set count = len(m)
+        set has_a = has(m, "a")
+        set has_z = has(m, "z")
+        set ks = keys(m)
+        set vs = values(m)
+        call map_set(m, "c", 3)
+        set visible = copy["c"]
+        set updated = map_set(m, "a", 10)
+        set removed = map_remove(m, "b")
+        set removed_missing = map_remove(m, "z")
+        set copy_removed = has(copy, "b")
+    )LOOMWRIGHT");
+    CHECK_TRUE(result.error.empty());
+    CHECK_EQ(result.variables.at("count").to_string(), std::string("2"));
+    CHECK_EQ(result.variables.at("has_a").to_string(), std::string("true"));
+    CHECK_EQ(result.variables.at("has_z").to_string(), std::string("false"));
+    CHECK_EQ(result.variables.at("ks").to_string(), std::string("[\"a\", \"b\"]"));
+    CHECK_EQ(result.variables.at("vs").to_string(), std::string("[1, 2]"));
+    CHECK_EQ(result.variables.at("visible").to_string(), std::string("3"));
+    CHECK_EQ(result.variables.at("removed").to_string(), std::string("2"));
+    CHECK_EQ(result.variables.at("removed_missing").to_string(), std::string("none"));
+    CHECK_EQ(result.variables.at("copy_removed").to_string(), std::string("false"));
+    // `copy` and `updated` share storage with `m`, so the later removal and
+    // the earlier replacement are visible through every copy.
+    CHECK_EQ(result.variables.at("m").to_string(), std::string("{\"a\": 10, \"c\": 3}"));
+    CHECK_EQ(result.variables.at("copy").to_string(), std::string("{\"a\": 10, \"c\": 3}"));
+    CHECK_EQ(result.variables.at("updated").to_string(), std::string("{\"a\": 10, \"c\": 3}"));
+}
+
+TEST_CASE(for_loops_iterate_map_keys_in_insertion_order) {
+    const auto result = run_statements(R"LOOMWRIGHT(
+        set m = {b: 2, a: 1, c: 3}
+        set order = ""
+        for key in m {
+            set order = order + key + ","
+        }
+    )LOOMWRIGHT");
+    CHECK_TRUE(result.error.empty());
+    CHECK_EQ(result.variables.at("order").to_string(), std::string("b,a,c,"));
+}
+
+TEST_CASE(map_merge_is_fresh_and_compound_set_concatenates) {
+    const auto result = run_statements(R"LOOMWRIGHT(
+        set left = {a: 1, b: 2}
+        set right = {b: 20, c: 30}
+        set merged = left + right
+        set left_intact = left == {a: 1, b: 2}
+        set right_intact = right == {b: 20, c: 30}
+        set text = str(left)
+        set left += {b: 10, d: 4}
+    )LOOMWRIGHT");
+    CHECK_TRUE(result.error.empty());
+    CHECK_EQ(result.variables.at("merged").to_string(), std::string("{\"a\": 1, \"b\": 20, \"c\": 30}"));
+    CHECK_EQ(result.variables.at("left_intact").to_string(), std::string("true"));
+    CHECK_EQ(result.variables.at("right_intact").to_string(), std::string("true"));
+    CHECK_EQ(result.variables.at("text").to_string(), std::string("{\"a\": 1, \"b\": 2}"));
+    CHECK_EQ(result.variables.at("left").to_string(), std::string("{\"a\": 1, \"b\": 10, \"d\": 4}"));
+}
+
+TEST_CASE(map_literal_values_can_wait) {
+    const Script script = parse(R"LOOMWRIGHT(
+loom "waiting-map" {
+    func later() {
+        wait 1ms
+        return 9
+    }
+    when app starts {
+        set m = {a: later(), b: 2}
+        set picked = m["a"]
+    }
+}
+)LOOMWRIGHT");
+    const auto result = run_parsed(script);
+    CHECK_TRUE(result.error.empty());
+    CHECK_EQ(result.variables.at("picked").to_string(), std::string("9"));
+}
+
+TEST_CASE(map_operations_report_clear_errors) {
+    CHECK_TRUE(expression_error("42[\"key\"]").contains("only a list or map can be indexed, got int"));
+    CHECK_TRUE(expression_error("{a: 1}[:]").contains("only a list can be sliced, got map"));
+    CHECK_TRUE(expression_error("map_set(1, \"a\", 2)").contains("map_set() expects a map, got int"));
+    CHECK_TRUE(expression_error("map_remove(1, \"a\")").contains("map_remove() expects a map, got int"));
+    CHECK_TRUE(expression_error("has(1, \"a\")").contains("has() expects a map, got int"));
+    CHECK_TRUE(expression_error("keys(1)").contains("keys() expects a map, got int"));
+    CHECK_TRUE(expression_error("values(1)").contains("values() expects a map, got int"));
 }
 
 TEST_CASE(break_and_continue_control_loops) {

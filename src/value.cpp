@@ -1,5 +1,6 @@
 #include "value.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <limits>
@@ -44,6 +45,21 @@ std::string format_list(const std::vector<Value>& values) {
         out += values[index].repr();
     }
     out += "]";
+    return out;
+}
+
+/// The source form of an ordered map: `{"key": value, ...}` in insertion order.
+std::string format_map(const std::vector<std::pair<std::string, Value>>& entries) {
+    std::string out;
+    out.reserve(entries.size() * 12 + 2);
+    out += "{";
+    for (size_t index = 0; index < entries.size(); ++index) {
+        if (index > 0) out += ", ";
+        out += quote_string(entries[index].first);
+        out += ": ";
+        out += entries[index].second.repr();
+    }
+    out += "}";
     return out;
 }
 
@@ -93,6 +109,57 @@ std::vector<Value>& ListBox::values() { return storage_->values; }
 
 const std::vector<Value>& ListBox::values() const { return storage_->values; }
 
+MapBox::MapBox(std::vector<std::pair<std::string, Value>> entries) {
+    // Last value wins, first insertion position is kept.
+    std::vector<std::pair<std::string, Value>> normalized;
+    normalized.reserve(entries.size());
+    for (auto& entry : entries) {
+        const auto found = std::find_if(normalized.begin(), normalized.end(),
+                                        [&entry](const std::pair<std::string, Value>& candidate) {
+                                            return candidate.first == entry.first;
+                                        });
+        if (found != normalized.end()) {
+            found->second = std::move(entry.second);
+        } else {
+            normalized.push_back(std::move(entry));
+        }
+    }
+    storage_ = new Storage{std::move(normalized), 1};
+}
+
+MapBox::MapBox(const MapBox& other) : storage_(other.storage_) {
+    if (storage_ != nullptr) ++storage_->references;
+}
+
+MapBox& MapBox::operator=(const MapBox& other) {
+    if (this == &other) return *this;
+    Storage* incoming = other.storage_;
+    if (incoming != nullptr) ++incoming->references;
+    if (storage_ != nullptr && --storage_->references == 0) delete storage_;
+    storage_ = incoming;
+    return *this;
+}
+
+MapBox::MapBox(MapBox&& other) noexcept : storage_(other.storage_) {
+    other.storage_ = nullptr;
+}
+
+MapBox& MapBox::operator=(MapBox&& other) noexcept {
+    if (this == &other) return *this;
+    if (storage_ != nullptr && --storage_->references == 0) delete storage_;
+    storage_ = other.storage_;
+    other.storage_ = nullptr;
+    return *this;
+}
+
+MapBox::~MapBox() {
+    if (storage_ != nullptr && --storage_->references == 0) delete storage_;
+}
+
+std::vector<std::pair<std::string, Value>>& MapBox::entries() { return storage_->entries; }
+
+const std::vector<std::pair<std::string, Value>>& MapBox::entries() const { return storage_->entries; }
+
 Value Value::of_int(long long v) {
     Value value;
     value.type = Type::Int;
@@ -128,6 +195,13 @@ Value Value::of_list(std::vector<Value> values) {
     return value;
 }
 
+Value Value::of_map(std::vector<std::pair<std::string, Value>> entries) {
+    Value value;
+    value.type = Type::Map;
+    value.entries = MapBox(std::move(entries));
+    return value;
+}
+
 std::vector<Value>& Value::list_items() {
     if (type != Type::List || items.empty()) {
         throw RuntimeErrorLoomwright("expected a list");
@@ -142,6 +216,20 @@ const std::vector<Value>& Value::list_items() const {
     return items.values();
 }
 
+std::vector<std::pair<std::string, Value>>& Value::map_items() {
+    if (type != Type::Map || entries.empty()) {
+        throw RuntimeErrorLoomwright("expected a map");
+    }
+    return entries.entries();
+}
+
+const std::vector<std::pair<std::string, Value>>& Value::map_items() const {
+    if (type != Type::Map || entries.empty()) {
+        throw RuntimeErrorLoomwright("expected a map");
+    }
+    return entries.entries();
+}
+
 bool Value::truthy() const {
     switch (type) {
         case Type::None: return false;
@@ -150,6 +238,7 @@ bool Value::truthy() const {
         case Type::Bool: return boolean;
         case Type::Str: return !text.empty();
         case Type::List: return !items.values().empty();
+        case Type::Map: return !entries.entries().empty();
     }
     return false;
 }
@@ -184,6 +273,8 @@ long long Value::as_int() const {
         }
         case Type::List:
             throw_value_error("cannot convert a list to an integer");
+        case Type::Map:
+            throw_value_error("cannot convert a map to an integer");
     }
     return 0;
 }
@@ -220,6 +311,8 @@ double Value::as_double() const {
         }
         case Type::List:
             throw_value_error("cannot convert a list to a number");
+        case Type::Map:
+            throw_value_error("cannot convert a map to a number");
     }
     return 0.0;
 }
@@ -232,6 +325,7 @@ std::string Value::to_string() const {
         case Type::Bool: return boolean ? "true" : "false";
         case Type::Str: return text;
         case Type::List: return items.empty() ? "[]" : format_list(items.values());
+        case Type::Map: return entries.empty() ? "{}" : format_map(entries.entries());
     }
     return "";
 }
@@ -244,11 +338,26 @@ std::string Value::repr() const {
         case Type::Bool: return boolean ? "true" : "false";
         case Type::Str: return quote_string(text);
         case Type::List: return items.empty() ? "[]" : format_list(items.values());
+        case Type::Map: return entries.empty() ? "{}" : format_map(entries.entries());
     }
     return "";
 }
 
 bool value_equals(const Value& left, const Value& right) {
+    if (left.type == Value::Type::Map || right.type == Value::Type::Map) {
+        if (left.type != Value::Type::Map || right.type != Value::Type::Map) return false;
+        const std::vector<std::pair<std::string, Value>>& left_entries = left.map_items();
+        const std::vector<std::pair<std::string, Value>>& right_entries = right.map_items();
+        if (left_entries.size() != right_entries.size()) return false;
+        for (const auto& entry : left_entries) {
+            const auto found = std::find_if(right_entries.begin(), right_entries.end(),
+                                            [&entry](const std::pair<std::string, Value>& candidate) {
+                                                return candidate.first == entry.first;
+                                            });
+            if (found == right_entries.end() || !value_equals(entry.second, found->second)) return false;
+        }
+        return true;
+    }
     if (left.type == Value::Type::List || right.type == Value::Type::List) {
         if (left.type != Value::Type::List || right.type != Value::Type::List) return false;
         const std::vector<Value>& left_items = left.list_items();

@@ -33,7 +33,7 @@ automation process before its output cleanup.
 | `src/input_broker.cpp`, `src/input_client.cpp` | Local broker election, per-device capture and fan-out; client registration with script names and edge delivery; shared synthetic key/button claims, held-state snapshots and read-only `Status` snapshots for `--broker` |
 | `src/subprocess.cpp`, `src/subprocess.hpp` | `run_command`/`spawn_detached`, `which`, `split_shell_words`, `ydotool_socket_path` |
 | `src/keys.cpp`, `src/keys.inc` | key-name tables, `validate_key_name`, `canonical_key_name`, `find_mouse_button` |
-| `src/value.cpp`, `src/value.hpp` | `Value` (int/double/bool/string), `repr`/`str` formatting, truthiness |
+| `src/value.cpp`, `src/value.hpp` | `Value` (int/double/bool/string), `ListBox` lists, `MapBox` ordered maps, `repr`/`str` formatting, truthiness |
 | `src/builtins.cpp`, `src/builtins.hpp` | the builtin-function table (constexpr, sorted), arity lookup and the `Builtin` enum |
 | `src/mousepos.cpp`, `src/mousepos.hpp` | screenshot-overlay coordinate picker (`--get-mouse-pos`) |
 | `src/picker_xcb.cpp`, `src/picker_image.cpp` | the picker's XCB transport and screenshot pixel handling |
@@ -93,7 +93,8 @@ hold-token balance, `break`/`continue`/`return` placement, remap conflicts,
 and warns when `/dev/uinput` is not writable. Diagnostics carry the AST
 line/column they belong to; `format_diagnostic()` adds the source excerpt and
 caret, and CLI commands print that form. `--check` returns 2 when any are
-errors.
+errors; a directory PATH is scanned non-recursively for `*.loom` files, each
+checked in lexicographic order.
 
 ### Runtime (`src/runtime*.cpp`)
 
@@ -239,7 +240,7 @@ fullscreen helper from the session environment. See
 
 | Type | File | Purpose |
 | --- | --- | --- |
-| `Value` | `src/value.hpp` | int/double/bool/string with `repr`/`str` formatting and truthiness |
+| `Value` | `src/value.hpp` | int/double/bool/string, `ListBox` lists and ordered `MapBox` maps with `repr`/`str` formatting and truthiness |
 | `Expr` | `src/ast.hpp` | expression tree node |
 | `Node` | `src/ast.hpp` | one statement or event block |
 | `Script` | `src/ast.hpp` | options, events, remaps, panels, functions |

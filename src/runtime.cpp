@@ -82,6 +82,7 @@ const char* type_name(const Value& value) {
         case Value::Type::Bool: return "bool";
         case Value::Type::Str: return "str";
         case Value::Type::List: return "list";
+        case Value::Type::Map: return "map";
         case Value::Type::None: return "none";
     }
     return "object";
@@ -225,6 +226,23 @@ Value apply_binary(BinaryOp op, const Value& left, const Value& right) {
                 for (const Value& item : right_items) joined.push_back(item);
                 return Value::of_list(std::move(joined));
             }
+            if (left.is_map() && right.is_map()) {
+                // A fresh merged map: left insertion order, right values win,
+                // and new right keys are appended. Neither operand changes.
+                std::vector<std::pair<std::string, Value>> merged = left.map_items();
+                for (const auto& entry : right.map_items()) {
+                    const auto found = std::find_if(merged.begin(), merged.end(),
+                                                    [&entry](const std::pair<std::string, Value>& candidate) {
+                                                        return candidate.first == entry.first;
+                                                    });
+                    if (found != merged.end()) {
+                        found->second = entry.second;
+                    } else {
+                        merged.push_back(entry);
+                    }
+                }
+                return Value::of_map(std::move(merged));
+            }
             break;
         }
         default:
@@ -303,6 +321,15 @@ Value apply_slice(const Value& base, const Value& start_value, const Value& end_
         }
     }
     return Value::of_list(std::move(sliced));
+}
+
+/// Look up a key in an ordered map. The returned pointer is valid until the
+/// map storage changes. The caller has already checked that `map` is a map.
+const Value* find_map_value(const Value& map, const std::string& key) {
+    for (const auto& entry : map.map_items()) {
+        if (entry.first == key) return &entry.second;
+    }
+    return nullptr;
 }
 
 size_t utf8_length(const std::string& text) {
@@ -1343,11 +1370,16 @@ void Runtime::execute_pure(const Node& node, const EventContext& context) {
             const auto depth = make_scope_exit([this] { --loop_depth_; });
             if (node.b == "in") {
                 const Value items = eval_pure(*node.exprs.at(0), context);
-                if (!items.is_list()) {
-                    throw RuntimeErrorLoomwright(std::string("for ... in requires a list, got ") + type_name(items));
+                // Iterate a snapshot so the body may change the list or map.
+                std::vector<Value> snapshot;
+                if (items.is_map()) {
+                    for (const auto& entry : items.map_items()) snapshot.push_back(Value::of_str(entry.first));
+                } else if (items.is_list()) {
+                    snapshot = items.list_items();
+                } else {
+                    throw RuntimeErrorLoomwright(std::string("for ... in requires a list or map, got ") +
+                                                 type_name(items));
                 }
-                // Iterate a snapshot so the body may change the list.
-                const std::vector<Value> snapshot = items.list_items();
                 long long iterations = 0;
                 for (const Value& item : snapshot) {
                     if (scheduler_.stop_requested()) break;
@@ -1526,11 +1558,16 @@ Task Runtime::execute(const Node& node, const EventContext& context) {
             if (node.b == "in") {
                 Value items;
                 LOOMWRIGHT_EVAL(node.exprs.at(0), context, items);
-                if (!items.is_list()) {
-                    throw RuntimeErrorLoomwright(std::string("for ... in requires a list, got ") + type_name(items));
+                // Iterate a snapshot so the body may change the list or map.
+                std::vector<Value> snapshot;
+                if (items.is_map()) {
+                    for (const auto& entry : items.map_items()) snapshot.push_back(Value::of_str(entry.first));
+                } else if (items.is_list()) {
+                    snapshot = items.list_items();
+                } else {
+                    throw RuntimeErrorLoomwright(std::string("for ... in requires a list or map, got ") +
+                                                 type_name(items));
                 }
-                // Iterate a snapshot so the body may change the list.
-                const std::vector<Value> snapshot = items.list_items();
                 long long iterations = 0;
                 for (const Value& item : snapshot) {
                     if (scheduler_.stop_requested()) break;
@@ -1817,6 +1854,9 @@ Value Runtime::call_builtin(Builtin builtin, const std::string& name, std::vecto
         if (args[0].type == Value::Type::List) {
             return Value::of_int(static_cast<long long>(args[0].list_items().size()));
         }
+        if (args[0].type == Value::Type::Map) {
+            return Value::of_int(static_cast<long long>(args[0].map_items().size()));
+        }
         if (args[0].type != Value::Type::Str) {
             throw RuntimeErrorLoomwright(std::string("object of type '") + type_name(args[0]) +
                                       "' has no len()");
@@ -2077,6 +2117,70 @@ Value Runtime::call_builtin(Builtin builtin, const std::string& name, std::vecto
         return Value::of_int(static_cast<long long>(utf8_length(text.substr(0, position))));
     }
 
+    // Maps.
+    case Builtin::Has: {
+        require(2);
+        if (!args[0].is_map()) {
+            throw RuntimeErrorLoomwright(std::string("has() expects a map, got ") + type_name(args[0]));
+        }
+        const std::string key = args[1].to_string();
+        return Value::of_bool(find_map_value(args[0], key) != nullptr);
+    }
+    case Builtin::Keys: {
+        require(1);
+        if (!args[0].is_map()) {
+            throw RuntimeErrorLoomwright(std::string("keys() expects a map, got ") + type_name(args[0]));
+        }
+        std::vector<Value> out;
+        out.reserve(args[0].map_items().size());
+        for (const auto& entry : args[0].map_items()) out.push_back(Value::of_str(entry.first));
+        return Value::of_list(std::move(out));
+    }
+    case Builtin::Values: {
+        require(1);
+        if (!args[0].is_map()) {
+            throw RuntimeErrorLoomwright(std::string("values() expects a map, got ") + type_name(args[0]));
+        }
+        std::vector<Value> out;
+        out.reserve(args[0].map_items().size());
+        for (const auto& entry : args[0].map_items()) out.push_back(entry.second);
+        return Value::of_list(std::move(out));
+    }
+    case Builtin::MapSet: {
+        require(3);
+        if (!args[0].is_map()) {
+            throw RuntimeErrorLoomwright(std::string("map_set() expects a map, got ") + type_name(args[0]));
+        }
+        std::vector<std::pair<std::string, Value>>& entries = args[0].map_items();
+        const std::string key = args[1].to_string();
+        const auto found = std::find_if(entries.begin(), entries.end(),
+                                        [&key](const std::pair<std::string, Value>& candidate) {
+                                            return candidate.first == key;
+                                        });
+        if (found != entries.end()) {
+            found->second = args[2];
+        } else {
+            entries.emplace_back(key, args[2]);
+        }
+        return args[0];
+    }
+    case Builtin::MapRemove: {
+        require(2);
+        if (!args[0].is_map()) {
+            throw RuntimeErrorLoomwright(std::string("map_remove() expects a map, got ") + type_name(args[0]));
+        }
+        std::vector<std::pair<std::string, Value>>& entries = args[0].map_items();
+        const std::string key = args[1].to_string();
+        const auto found = std::find_if(entries.begin(), entries.end(),
+                                        [&key](const std::pair<std::string, Value>& candidate) {
+                                            return candidate.first == key;
+                                        });
+        if (found == entries.end()) return Value::none();
+        Value removed = std::move(found->second);
+        entries.erase(found);
+        return removed;
+    }
+
     // Lists.
     case Builtin::Join: {
         require(2);
@@ -2193,13 +2297,30 @@ Task Runtime::eval(const ExprPtr& expr, const EventContext& context, Value& out)
             out = Value::of_list(std::move(values));
             break;
         }
+        case Expr::Kind::Map: {
+            std::vector<std::pair<std::string, Value>> entries;
+            entries.reserve(expr->args.size() / 2);
+            for (size_t index = 0; index + 1 < expr->args.size(); index += 2) {
+                Value value;
+                LOOMWRIGHT_EVAL(expr->args.at(index + 1), context, value);
+                entries.emplace_back(expr->args.at(index)->literal.text, std::move(value));
+            }
+            out = Value::of_map(std::move(entries));
+            break;
+        }
         case Expr::Kind::Index: {
             Value base;
             Value index_value;
             LOOMWRIGHT_EVAL(expr->args.at(0), context, base);
             LOOMWRIGHT_EVAL(expr->args.at(1), context, index_value);
+            if (base.is_map()) {
+                // A missing key is not an error: it yields none.
+                const Value* found = find_map_value(base, index_value.to_string());
+                out = found != nullptr ? *found : Value::none();
+                break;
+            }
             if (!base.is_list()) {
-                throw RuntimeErrorLoomwright(std::string("only a list can be indexed, got ") + type_name(base));
+                throw RuntimeErrorLoomwright(std::string("only a list or map can be indexed, got ") + type_name(base));
             }
             const std::vector<Value>& items = base.list_items();
             long long index = index_value.as_int();
@@ -2311,11 +2432,25 @@ Value Runtime::eval_pure(const Expr& expr, const EventContext& context) {
             }
             return Value::of_list(std::move(values));
         }
+        case Expr::Kind::Map: {
+            std::vector<std::pair<std::string, Value>> entries;
+            entries.reserve(expr.args.size() / 2);
+            for (size_t index = 0; index + 1 < expr.args.size(); index += 2) {
+                entries.emplace_back(expr.args.at(index)->literal.text,
+                                     eval_pure(*expr.args.at(index + 1), context));
+            }
+            return Value::of_map(std::move(entries));
+        }
         case Expr::Kind::Index: {
             const Value base = eval_pure(*expr.args.at(0), context);
             const Value index_value = eval_pure(*expr.args.at(1), context);
+            if (base.is_map()) {
+                // A missing key is not an error: it yields none.
+                const Value* found = find_map_value(base, index_value.to_string());
+                return found != nullptr ? *found : Value::none();
+            }
             if (!base.is_list()) {
-                throw RuntimeErrorLoomwright(std::string("only a list can be indexed, got ") + type_name(base));
+                throw RuntimeErrorLoomwright(std::string("only a list or map can be indexed, got ") + type_name(base));
             }
             const std::vector<Value>& items = base.list_items();
             long long index = index_value.as_int();

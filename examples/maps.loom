@@ -1,0 +1,27 @@
+# Ordered maps: literals, indexing, helpers, iteration and merging.
+# Run with `loomwright --run examples/maps.loom --dry-run` to see the log.
+loom "maps" {
+    option output = "auto"
+    option panic = "PAUSE"
+
+    when app starts {
+        set person = {"full name": "Ada", age: 36}
+        log "name = " + person["full name"]
+        log "missing = " + str(person["missing"])
+
+        set counts = {apples: 2, pears: 1}
+        log "has apples = " + str(has(counts, "apples"))
+        log "keys = " + str(keys(counts))
+        log "values = " + str(values(counts))
+
+        call map_set(counts, "plums", 4)
+        set removed = map_remove(counts, "pears")
+        log "removed = " + str(removed)
+
+        set merged = counts + {apples: 10, oranges: 3}
+        log "merged = " + str(merged)
+        for key in merged {
+            log key + " = " + str(merged[key])
+        }
+    }
+}

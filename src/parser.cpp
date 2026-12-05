@@ -749,6 +749,38 @@ private:
                 }
             }
             propagate_argument_flags(*left);
+        } else if (token.value.type == Value::Type::Str && token.value.text == "{") {
+            // A map literal is only possible in expression position, so the
+            // `{` that opens an if/while/repeat/function body is never seen
+            // here: those parsers call parse_expr() for the condition first.
+            left = std::make_shared<Expr>();
+            left->kind = Expr::Kind::Map;
+            left->line = token.line;
+            left->column = token.col;
+            if (!accept("}")) {
+                while (true) {
+                    const Token key_token = current();
+                    if (key_token.kind != TokenKind::String && key_token.kind != TokenKind::Ident) {
+                        raise_at(std::string("Expected a string or identifier as a map key, found ") +
+                                     token_kind_name(key_token.kind) + " " + key_token.value.repr(),
+                                 key_token);
+                    }
+                    advance();
+                    ExprPtr key = std::make_shared<Expr>();
+                    key->kind = Expr::Kind::Literal;
+                    key->literal = Value::of_str(key_token.value.to_string());
+                    key->line = key_token.line;
+                    key->column = key_token.col;
+                    left->args.push_back(std::move(key));
+                    expect(":");
+                    left->args.push_back(parse_expr());
+                    if (accept("}")) break;
+                    if (!accept(",")) {
+                        error("Expected ',' or '}' in a map literal");
+                    }
+                }
+            }
+            propagate_argument_flags(*left);
         } else {
             raise_at("Expected an expression", token);
         }

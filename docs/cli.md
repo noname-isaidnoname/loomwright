@@ -62,6 +62,20 @@ prefix) with no excerpt. Parse errors use the same format; checker errors return
 The rendering is a pure helper, `format_diagnostic(source, path, diagnostic)`
 in `src/checker.cpp`, so it is tested without a display or a device.
 
+`PATH` may also name a directory. The directory form scans only regular files
+directly inside it whose name ends in `.loom`, in lexicographic order; it does
+not recurse into subdirectories. Every script prints its own diagnostics and
+`OK: path (name)` line, the pass continues after errors or unreadable files,
+and it ends with a deterministic summary:
+
+```text
+Checked 4 script(s): 3 ok, 1 with errors.
+```
+
+`--check` returns 2 if any script has an error, if a script cannot be read, or
+if the directory contains no `.loom` files. A bare argument without an
+extension gets `.loom` appended only when it is not an existing directory.
+
 ### `--run PATH`
 
 Parses, checks, and refuses to run when the checker reports errors. Otherwise

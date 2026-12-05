@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace loomwright {
@@ -41,12 +42,45 @@ private:
     Storage* storage_ = nullptr;
 };
 
+/// Shared, mutable storage for an ordered map. The runtime runs on a single
+/// thread, so the reference count is a plain counter, just like `ListBox`.
+/// Entries keep insertion order: a duplicate key replaces the value in place
+/// and keeps the first position, so the last value wins.
+class MapBox {
+public:
+    MapBox() = default;
+    explicit MapBox(std::vector<std::pair<std::string, Value>> entries);
+
+    MapBox(const MapBox& other);
+    MapBox& operator=(const MapBox& other);
+    MapBox(MapBox&& other) noexcept;
+    MapBox& operator=(MapBox&& other) noexcept;
+    ~MapBox();
+
+    /// The entries. The storage is shared, so a change is visible in every
+    /// copy of the map.
+    std::vector<std::pair<std::string, Value>>& entries();
+    const std::vector<std::pair<std::string, Value>>& entries() const;
+    /// True when the box holds no map at all. This is NOT the same as an empty
+    /// map: `Value::of_map({})` allocates storage for zero entries. Use
+    /// `entries().empty()` to count the entries.
+    bool empty() const { return storage_ == nullptr; }
+
+private:
+    struct Storage {
+        std::vector<std::pair<std::string, Value>> entries;
+        std::size_t references = 1;
+    };
+
+    Storage* storage_ = nullptr;
+};
+
 /// A .loom runtime value. The language has four scalar shapes (int, float,
 /// bool, string) plus "no value", because script semantics such as
-/// `str(1.5)`, `bool("")` and `round()` depend on them. Lists are the
-/// container a script uses to collect the strings and numbers it works with.
+/// `str(1.5)`, `bool("")` and `round()` depend on them. Lists and ordered maps
+/// are the containers a script uses to collect the values it works with.
 struct Value {
-    enum class Type { None, Int, Float, Bool, Str, List };
+    enum class Type { None, Int, Float, Bool, Str, List, Map };
 
     Type type = Type::None;
     long long integer = 0;
@@ -56,6 +90,9 @@ struct Value {
     /// List elements. The storage is shared between copies, so `append`
     /// mutates a list in place and every copy sees the change.
     ListBox items;
+    /// Ordered map entries. The storage is shared between copies, so
+    /// `map_set` and `map_remove` mutate every copy.
+    MapBox entries;
 
     Value() = default;
 
@@ -65,15 +102,21 @@ struct Value {
     static Value of_bool(bool v);
     static Value of_str(std::string v);
     static Value of_list(std::vector<Value> values);
+    static Value of_map(std::vector<std::pair<std::string, Value>> entries);
 
     bool is_none() const { return type == Type::None; }
     bool is_number() const { return type == Type::Int || type == Type::Float; }
     bool is_list() const { return type == Type::List; }
+    bool is_map() const { return type == Type::Map; }
     bool truthy() const;
 
     /// The list elements. Throws when the value is not a list.
     std::vector<Value>& list_items();
     const std::vector<Value>& list_items() const;
+
+    /// The ordered map entries. Throws when the value is not a map.
+    std::vector<std::pair<std::string, Value>>& map_items();
+    const std::vector<std::pair<std::string, Value>>& map_items() const;
 
     /// Integer/float coercion; throws RuntimeErrorLoomwright when the value
     /// cannot be converted.
@@ -81,14 +124,18 @@ struct Value {
     double as_double() const;
 
     /// The plain text of a value: `none`, `true`, `false`, `1`, `1.0`, the
-    /// string itself, or a bracketed list of the elements' plain text.
+    /// string itself, a bracketed list of the elements' plain text, or an
+    /// ordered map rendered like `repr()`.
     std::string to_string() const;
     /// The text of a value in source form: like `to_string()`, except that a
-    /// string is quoted and escaped and list elements use their source form.
+    /// string is quoted and escaped and list elements and map entries use
+    /// their source form.
     std::string repr() const;
 };
 
-/// Equality for the scalar shapes the language exposes.
+/// Equality for the scalar shapes and containers the language exposes. Maps
+/// compare by key/value regardless of insertion order; lists compare by
+/// position.
 bool value_equals(const Value& left, const Value& right);
 
 /// Shortest round-trip float text ("1.5", "1.0", "1e+16").

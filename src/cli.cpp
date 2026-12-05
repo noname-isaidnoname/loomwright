@@ -1,5 +1,6 @@
 #include "cli.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -42,6 +43,10 @@ std::string expand_home(const std::string& name) {
 
 std::filesystem::path resolve_script_path(const std::string& name) {
     std::filesystem::path path(expand_home(name));
+    std::error_code error;
+    // An existing directory is a valid --check target; never append ".loom"
+    // to it just because its name has no extension.
+    if (std::filesystem::is_directory(path, error)) return path;
     if (!path.has_extension()) path += ".loom";
     return path;
 }
@@ -153,10 +158,12 @@ int command_init(const std::string& name, bool force) {
     return 0;
 }
 
-int command_check(const std::filesystem::path& path) {
+enum class CheckResult { Ok, Failed };
+
+CheckResult check_one_script(const std::filesystem::path& path) {
     std::string source;
     Script script;
-    if (!load_for_command(path, source, script)) return 2;
+    if (!load_for_command(path, source, script)) return CheckResult::Failed;
 
     bool has_error = false;
     const std::vector<Diagnostic> diagnostics = check_script(script);
@@ -164,9 +171,55 @@ int command_check(const std::filesystem::path& path) {
     for (const auto& diagnostic : diagnostics) {
         if (diagnostic.level == "error") has_error = true;
     }
-    if (has_error) return 2;
+    if (has_error) return CheckResult::Failed;
     std::cout << "OK: " << path.string() << " (" << script.name << ")\n";
-    return 0;
+    return CheckResult::Ok;
+}
+
+/// Check every .loom file directly inside `directory`, in lexicographic order.
+/// Subdirectories are intentionally ignored.
+int check_directory(const std::filesystem::path& directory) {
+    std::vector<std::filesystem::path> scripts;
+    try {
+        for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+            std::error_code type_error;
+            if (!entry.is_regular_file(type_error)) {
+                if (type_error) {
+                    std::cerr << kMarker << "cannot inspect " << entry.path().string() << ": "
+                              << type_error.message() << "\n";
+                    return 2;
+                }
+                continue;
+            }
+            if (entry.path().filename().string().ends_with(".loom")) scripts.push_back(entry.path());
+        }
+    } catch (const std::filesystem::filesystem_error& error) {
+        std::cerr << kMarker << "cannot read directory " << directory.string() << ": " << error.what() << "\n";
+        return 2;
+    }
+    std::sort(scripts.begin(), scripts.end(),
+              [](const std::filesystem::path& left, const std::filesystem::path& right) {
+                  return left.string() < right.string();
+              });
+    if (scripts.empty()) {
+        std::cerr << kMarker << "no .loom scripts found in directory " << directory.string() << "\n";
+        return 2;
+    }
+
+    size_t ok = 0;
+    for (const auto& script : scripts) {
+        if (check_one_script(script) == CheckResult::Ok) ++ok;
+    }
+    const size_t failed = scripts.size() - ok;
+    std::cout << "Checked " << scripts.size() << " script(s): " << ok << " ok, " << failed
+              << " with errors.\n";
+    return failed == 0 ? 0 : 2;
+}
+
+int command_check(const std::filesystem::path& path) {
+    std::error_code error;
+    if (std::filesystem::is_directory(path, error)) return check_directory(path);
+    return check_one_script(path) == CheckResult::Ok ? 0 : 2;
 }
 
 int command_run(const std::filesystem::path& path, const CliArgs& args) {
@@ -358,7 +411,10 @@ std::string usage_text() {
            "               [--force] [--dry-run] [--input-device EVENT_PATH]\n"
            "               [--input-mode {auto,direct,broker}]\n"
            "               [--output-backend {auto,ydotool,uinput}] [--screen-size WIDTHxHEIGHT] [--verbose]\n"
-           "               [--version] [script]\n";
+           "               [--version] [script]\n"
+           "\n"
+           "PATH for --check may be a .loom file or a directory. A directory is\n"
+           "scanned non-recursively for *.loom files in lexicographic order.\n";
 }
 
 std::string help_text() {
@@ -371,7 +427,7 @@ std::string help_text() {
            "options:\n"
            "  -h, --help            show this help message and exit\n"
            "  --init SCRIPT         create a starter .loom script\n"
-           "  --check PATH          parse and statically check a script\n"
+           "  --check PATH          parse and statically check a file or directory (non-recursive)\n"
            "  --run PATH            run a script\n"
            "  --docs [TOPIC]        show language documentation\n"
            "  --devices             list visible input devices and permissions\n"

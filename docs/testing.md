@@ -9,7 +9,7 @@ For release packaging and Podman CI testing, see [releases.md](releases.md).
 | `tests/harness.hpp` | Mini test runner: `TEST_CASE`, `CHECK_TRUE`, `CHECK_EQ`, `CHECK_THROWS`, `capture_output`, `run_all` |
 | `tests/test_main.cpp` | Unit-test entry point |
 | `tests/test_language.cpp` | Lexer, parser, checker and `Value` formatting tests |
-| `tests/test_diagnostics.cpp` | AST columns, diagnostic formatting (gutter, tabs, UTF-8) and the CLI excerpt |
+| `tests/test_diagnostics.cpp` | AST columns, diagnostic formatting (gutter, tabs, UTF-8), the CLI excerpt and the `--check` directory pass |
 | `tests/test_runtime.cpp` | Runtime behaviour: statements, holds, dispatch, subprocess, evdev recovery |
 | `tests/test_runtime_language.cpp` | Runtime language features (lists, functions, flow) |
 | `tests/test_backends.cpp` | Output backends and `UInputDevice` setup/buffer behaviour |
@@ -116,6 +116,7 @@ fails in a release build.
 make
 ctest --preset release
 loomwright --check examples/two_spots.loom
+loomwright --check examples/
 loomwright --run examples/two_spots.loom --dry-run
 loomwright --doctor
 loomwright --screen
