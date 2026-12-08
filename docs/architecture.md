@@ -20,6 +20,7 @@ automation process before its output cleanup.
 | `src/lexer.cpp` | tokens, strings, durations, comments |
 | `src/parser.cpp`, `src/parser.hpp`, `src/ast.hpp` | `loom` block, options, `when` events, statements, expressions |
 | `src/checker.cpp` | option values, key names, hold-token balance, `/dev/uinput` warnings |
+| `src/plan.cpp`, `src/plan.hpp` | pure `format_plan(script)` formatter used by `--plan`; no devices or runtime |
 | `src/errors.hpp` | exception types: `BackendError`, `RuntimeErrorLoomwright`, `LexError`, `TaskCancelled` |
 | `src/runtime.cpp`, `src/runtime.hpp` | event loop glue, key tracking, dispatch, flow, expressions, hold refcounts |
 | `src/runtime_input.cpp` | device setup, evdev event decoding, passthrough replay, remaps |
@@ -43,7 +44,7 @@ automation process before its output cleanup.
 | `src/gui_wayland.cpp` | Isolated GTK3 Wayland panel helpers and compositor selection |
 | `src/xcb_connection.cpp`, `src/xcb_connection.hpp` | RAII XCB transport with explicit error inspection |
 | `src/unique_fd.hpp` | RAII wrapper for raw file descriptors |
-| `src/cli.cpp`, `src/main.cpp` | `--init`, `--check`, `--run`, `--docs`, `--devices`, `--broker`, `--screen`, `--get-mouse-pos`, `--doctor`, `--list-api`, `--version` |
+| `src/cli.cpp`, `src/main.cpp` | `--init`, `--check`, `--plan`, `--run`, `--docs`, `--devices`, `--broker`, `--screen`, `--get-mouse-pos`, `--doctor`, `--list-api`, `--version` |
 | `src/docs.cpp` | user-facing language guide (`kGuide`) and `api_reference()` |
 | `examples/two_spots.loom` | A/D hold regression script used by tests |
 | `tests/*.cpp` | parser, checker, runtime, scheduler, picker, broker-status and CLI tests (`tests/harness.hpp` mini test runner) |
@@ -95,6 +96,16 @@ line/column they belong to; `format_diagnostic()` adds the source excerpt and
 caret, and CLI commands print that form. `--check` returns 2 when any are
 errors; a directory PATH is scanned non-recursively for `*.loom` files, each
 checked in lexicographic order.
+
+### Plan (`src/plan.cpp`)
+
+`format_plan()` is a pure formatter over the parsed `Script`. It walks event
+bodies and function bodies to collect consumed keys, remaps, mouse hints and
+hold tokens, pointer/typing needs, `launch` counts, GUI panels and handlers,
+without evaluating an expression or touching a device. `--plan` runs the
+checker first, prints warnings, then writes this planned view and returns 0;
+parse or checker errors keep the usual excerpt form and return 2. A directory
+is rejected because directory scanning is `--check`'s job.
 
 ### Runtime (`src/runtime*.cpp`)
 

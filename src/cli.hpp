@@ -17,6 +17,7 @@ public:
 struct CliArgs {
     std::optional<std::string> init;
     std::optional<std::string> check;
+    std::optional<std::string> plan;
     std::optional<std::string> run;
     std::optional<std::string> docs;
     std::optional<std::string> script;

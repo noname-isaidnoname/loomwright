@@ -10,6 +10,7 @@ For release packaging and Podman CI testing, see [releases.md](releases.md).
 | `tests/test_main.cpp` | Unit-test entry point |
 | `tests/test_language.cpp` | Lexer, parser, checker and `Value` formatting tests |
 | `tests/test_diagnostics.cpp` | AST columns, diagnostic formatting (gutter, tabs, UTF-8), the CLI excerpt and the `--check` directory pass |
+| `tests/test_plan.cpp` | `format_plan` sections and `--plan` CLI behaviour (header, exit codes, directory rejection, warnings once) |
 | `tests/test_runtime.cpp` | Runtime behaviour: statements, holds, dispatch, subprocess, evdev recovery |
 | `tests/test_runtime_language.cpp` | Runtime language features (lists, functions, flow) |
 | `tests/test_backends.cpp` | Output backends and `UInputDevice` setup/buffer behaviour |
@@ -117,6 +118,7 @@ make
 ctest --preset release
 loomwright --check examples/two_spots.loom
 loomwright --check examples/
+loomwright --plan examples/basic.loom
 loomwright --run examples/two_spots.loom --dry-run
 loomwright --doctor
 loomwright --screen
@@ -152,7 +154,8 @@ Do not test real mouse holds over important windows; they inject `BTN_LEFT`.
   instead of opening the real overlay. `format_diagnostic(source, path,
   diagnostic)` is pure in the same way: `tests/test_diagnostics.cpp` checks the
   gutter width, tab alignment, UTF-8 columns and the line-0 fallback without
-  starting the CLI.
+  starting the CLI. `format_plan(script)` is the same kind of helper: the plan
+  tests parse a script and assert stable sections without opening a device.
 - Deterministic fault injection belongs in probes and integration scripts, not
   in the unit suite. See `tests/uinput_fault_integration.sh` and
   `tests/picker_upload_probe.cpp`.

@@ -451,6 +451,12 @@ Safety and runtime behavior
   non-recursively for `*.loom` files in lexicographic order. Diagnostics print
   as `path:line:column` with the offending source line and a caret; parse
   errors use the same excerpt.
+* `--plan` parses and statically checks one script, then prints a deterministic
+  runtime plan without opening input devices, the broker, uinput or GTK, and
+  without starting the scheduler. It lists the effective options, event
+  bindings with source lines, consumed keys/remaps/mouse holds, output facts,
+  GUI panels/handlers and user functions. It rejects a directory; use `--check`
+  for directory scans. Warnings are printed but do not fail the command.
 * Panels use native Wayland in a Wayland session when built with GTK3 and
   wayland-client; otherwise auto uses X11/Xwayland. Explicit "wayland" and
   "x11" require their respective displays. The standalone picker detects the
@@ -566,7 +572,8 @@ const std::vector<std::pair<std::string, std::vector<std::string>>>& reference()
           "gui_confirm(QUESTION [, TITLE])", "suspend_hotkeys(BOOL)", "hotkeys_suspended()",
           "set_hotkey_enabled(NAME, BOOL)", "hotkey_enabled(NAME)"}},
         {"input", {"consume key NAME (shared by default; release held inputs before a new grab)"}},
-        {"cli", {"loomwright --broker (list connected scripts, devices, claims and conflicts)"}},
+        {"cli", {"loomwright --broker (list connected scripts, devices, claims and conflicts)",
+                 "loomwright --plan PATH (static runtime plan; no devices or runtime)"}},
         {"options", {"option compositor = \"auto\" | \"x11\" | \"wayland\" (panel backend)"}},
         {"desktop",
          {"scroll X, Y", "clip write EXPR", "clip read into VARIABLE", "notify EXPR",

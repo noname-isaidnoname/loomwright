@@ -212,6 +212,7 @@ add_library(loomwright_core STATIC
     src/lexer.cpp
     src/parser.cpp
     src/checker.cpp
+    src/plan.cpp
     src/keys.cpp
     src/docs.cpp
     src/subprocess.cpp
@@ -300,6 +301,7 @@ if(BUILD_TESTING)
         tests/test_main.cpp
         tests/test_language.cpp
         tests/test_diagnostics.cpp
+        tests/test_plan.cpp
         tests/test_runtime.cpp
         tests/test_runtime_language.cpp
         tests/test_backends.cpp

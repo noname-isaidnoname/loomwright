@@ -27,7 +27,7 @@ User-facing documentation lives outside this folder:
 | [benchmark.md](benchmark.md) | Measured build/test performance, the optimisations that produced it, how to reproduce the numbers |
 | [implementation-traps.md](implementation-traps.md) | Backend and runtime traps: ydotool absolute motion, uinput device classification, coroutine stack growth, cancellation, holds, evdev recovery |
 | [language-internals.md](language-internals.md) | Grammar and AST, statement dispatch, builtins, key names, string decoding, and the extension points for statements, builtins and backends |
-| [cli.md](cli.md) | CLI surface, exit codes, `--check`/`--run` contracts, the mouse-position picker architecture |
+| [cli.md](cli.md) | CLI surface, exit codes, `--check`/`--plan`/`--run` contracts, the mouse-position picker architecture |
 | [contributing.md](contributing.md) | Code style, versioning policy, commit policy, and the docs-sync rules |
 | [state-machines.md](state-machines.md) | Working audit of the implicit state machines and their failure paths |
 

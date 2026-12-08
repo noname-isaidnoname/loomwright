@@ -21,6 +21,7 @@
 #include "input_broker.hpp"
 #include "mousepos.hpp"
 #include "parser.hpp"
+#include "plan.hpp"
 #include "runtime.hpp"
 #include "subprocess.hpp"
 #include "wayland_native.hpp"
@@ -222,6 +223,34 @@ int command_check(const std::filesystem::path& path) {
     return check_one_script(path) == CheckResult::Ok ? 0 : 2;
 }
 
+/// Print a static runtime plan for one script. The check runs first so parse
+/// and checker diagnostics keep the usual excerpt form; the plan itself only
+/// reads the parsed AST.
+int command_plan(const std::filesystem::path& path) {
+    std::error_code error;
+    if (std::filesystem::is_directory(path, error)) {
+        std::cerr << kMarker << "--plan takes one script, not a directory: " << path.string()
+                  << " (use --check for directory scans)\n";
+        return 2;
+    }
+
+    std::string source;
+    Script script;
+    if (!load_for_command(path, source, script)) return 2;
+
+    bool has_error = false;
+    const std::vector<Diagnostic> diagnostics = check_script(script);
+    for (const auto& diagnostic : diagnostics) {
+        if (diagnostic.level == "ok") continue;
+        std::cout << format_diagnostic(source, path.string(), diagnostic) << "\n";
+        if (diagnostic.level == "error") has_error = true;
+    }
+    if (has_error) return 2;
+
+    std::cout << format_plan(script);
+    return 0;
+}
+
 int command_run(const std::filesystem::path& path, const CliArgs& args) {
     std::string source;
     Script script;
@@ -406,15 +435,17 @@ int command_list_api() {
 const char* version_string() { return LOOMWRIGHT_VERSION; }
 
 std::string usage_text() {
-    return "usage: loomwright [-h] [--init SCRIPT | --check PATH | --run PATH | --docs [TOPIC] | --devices |\n"
-           "               --broker | --screen | --get-mouse-pos | --list-api | --doctor]\n"
+    return "usage: loomwright [-h] [--init SCRIPT | --check PATH | --plan PATH | --run PATH | --docs [TOPIC] |\n"
+           "               --devices | --broker | --screen | --get-mouse-pos | --list-api | --doctor]\n"
            "               [--force] [--dry-run] [--input-device EVENT_PATH]\n"
            "               [--input-mode {auto,direct,broker}]\n"
            "               [--output-backend {auto,ydotool,uinput}] [--screen-size WIDTHxHEIGHT] [--verbose]\n"
            "               [--version] [script]\n"
            "\n"
            "PATH for --check may be a .loom file or a directory. A directory is\n"
-           "scanned non-recursively for *.loom files in lexicographic order.\n";
+           "scanned non-recursively for *.loom files in lexicographic order.\n"
+           "PATH for --plan is one script; it never opens input devices or starts\n"
+           "the runtime.\n";
 }
 
 std::string help_text() {
@@ -428,6 +459,7 @@ std::string help_text() {
            "  -h, --help            show this help message and exit\n"
            "  --init SCRIPT         create a starter .loom script\n"
            "  --check PATH          parse and statically check a file or directory (non-recursive)\n"
+           "  --plan PATH           print a static runtime plan for one script\n"
            "  --run PATH            run a script\n"
            "  --docs [TOPIC]        show language documentation\n"
            "  --devices             list visible input devices and permissions\n"
@@ -449,8 +481,8 @@ std::string help_text() {
            "  --verbose             print extra runtime details\n"
            "  --version             show the program version and exit\n"
            "\n"
-           "Examples: loomwright --init demo | loomwright --check demo.loom | loomwright --run demo.loom\n"
-           "          loomwright --get-mouse-pos\n";
+           "Examples: loomwright --init demo | loomwright --check demo.loom | loomwright --plan demo.loom\n"
+           "          loomwright --run demo.loom | loomwright --get-mouse-pos\n";
 }
 
 CliArgs parse_cli(const std::vector<std::string>& args) {
@@ -492,6 +524,9 @@ CliArgs parse_cli(const std::vector<std::string>& args) {
         } else if (token == "--check") {
             note_mode(token);
             parsed.check = take_value(token);
+        } else if (token == "--plan") {
+            note_mode(token);
+            parsed.plan = take_value(token);
         } else if (token == "--run") {
             note_mode(token);
             parsed.run = take_value(token);
@@ -579,6 +614,7 @@ int run_cli(const std::vector<std::string>& args, const PickerFunction& picker) 
     }
     if (parsed.init) return command_init(*parsed.init, parsed.force);
     if (parsed.check) return command_check(resolve_script_path(*parsed.check));
+    if (parsed.plan) return command_plan(resolve_script_path(*parsed.plan));
     if (parsed.run) return command_run(resolve_script_path(*parsed.run), parsed);
     if (parsed.docs) {
         std::cout << render_docs(*parsed.docs) << "\n";

@@ -6,7 +6,7 @@ exit codes. `src/main.cpp` is a thin wrapper around `run_cli()`.
 ## Surface
 
 ```text
-loomwright [-h] [--init SCRIPT | --check PATH | --run PATH | --docs [TOPIC] | --devices |
+loomwright [-h] [--init SCRIPT | --check PATH | --plan PATH | --run PATH | --docs [TOPIC] | --devices |
                --broker | --screen | --get-mouse-pos | --list-api | --doctor]
                [--force] [--dry-run] [--input-device EVENT_PATH]
                [--input-mode {auto,direct,broker}]
@@ -75,6 +75,46 @@ Checked 4 script(s): 3 ok, 1 with errors.
 `--check` returns 2 if any script has an error, if a script cannot be read, or
 if the directory contains no `.loom` files. A bare argument without an
 extension gets `.loom` appended only when it is not an existing directory.
+
+### `--plan PATH`
+
+Parses and statically checks one script, then prints a deterministic runtime
+plan to stdout and returns 0. `PATH` is one script; a directory is rejected
+with a message pointing at `--check`, because directory scanning belongs to
+`--check`. A bare argument without an extension gets `.loom` appended (unless
+it is an existing directory, which is then rejected).
+
+`--plan` is static. It does not open evdev devices, the shared input broker,
+uinput or GTK, and it never starts the scheduler or changes any state. Parse
+errors and checker errors print the same excerpt as `--check` and return 2;
+warnings are printed but do not fail the command. On success the plan is the
+only thing printed after any warnings. The formatter is the pure
+`format_plan(script)` in `src/plan.cpp`, so it is tested without a display or a
+device.
+
+The plan is deterministic: options, events, panels and functions follow
+declaration order, and names collected from nested statements are sorted.
+Sections:
+
+- `Options` — every declared option in declaration order, followed by defaults
+  for omitted `input`, `output`, `compositor`, `panic`, `screen` and
+  `allow_launch`, so the plan is self-contained. `input` notes the shared
+  broker default and `allow_launch` says whether `launch` actions are allowed.
+- `Events` — one line per `when` block with kind, target/edge/interval, chord
+  spelling, GUI target and source line. App-start and GUI window-close events
+  are labelled, and timers appear with their interval.
+- `Input` — consumed keys, remap sources and targets, mouse buttons used by
+  events or actions, and named mouse hold tokens with their hold/free counts.
+  Hold-imbalance warnings remain the checker's responsibility and are not
+  repeated here.
+- `Output` — the declared backend, whether pointer motion needs the uinput
+  pointer, whether typing/keys may use ydotool, and how many `launch` actions
+  are present and whether `allow_launch` permits them at runtime.
+- `GUI` — panels, widget kinds/IDs/text and the declared GUI handlers.
+- `Functions` — user functions and their parameter counts.
+
+Statements are walked through `if`/`else`, loops and function bodies to
+collect these facts; expressions are never evaluated and nothing is executed.
 
 ### `--run PATH`
 

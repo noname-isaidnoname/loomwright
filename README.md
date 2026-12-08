@@ -104,6 +104,7 @@ A script path without an extension receives `.loom`.
 ```text
 loomwright --init <script-name> [--force]
 loomwright --check <script-path-or-dir>
+loomwright --plan <script-path>
 loomwright --run <script-path> [--dry-run] [--input-device /dev/input/eventN]
            [--input-mode auto|direct|broker]
                 [--output-backend auto|ydotool|uinput] [--screen-size WxH]
@@ -118,6 +119,7 @@ loomwright --version
 ```
 
 - `--check` does static checking only; it does not open input devices or start the runtime. Its PATH may be a `.loom` file or a directory; a directory is scanned non-recursively for `*.loom` files in lexicographic order, and the run ends with a summary such as `Checked 4 script(s): 3 ok, 1 with errors.` It rejects unknown function names, wrong argument counts, `break` outside a loop, and `return` outside a function. Diagnostics are printed as `path:line:column: error: message` with the offending source line and a caret under the column; parse errors use the same excerpt.
+- `--plan` parses and statically checks one script, then prints a deterministic runtime plan: the effective options, every event binding with its source line, consumed/remapped keys and named mouse holds, output facts (backend, uinput pointer, ydotool typing/keys, `launch` actions), GUI panels and handlers, and user functions. It never opens input devices, the broker, uinput, GTK or the scheduler, and it rejects a directory (`--check` is the directory scan). Warnings are printed but do not fail the command; parse or checker errors return 2 with the usual caret excerpt.
 - `--get-mouse-pos` uses a native Wayland overlay in a Wayland session (built with GTK3/wayland-client) and X11/Xwayland otherwise. `--doctor` shows which backend and active-window sources this environment has.
 - `--run` refuses scripts with checker errors. Use `--dry-run` to log output actions without injecting them (live key listening still needs evdev permissions).
 - `--broker` reports the connected scripts, watched devices, claimed keys and conflicts of the shared input broker. It does not start the broker or change any claims.

@@ -19,7 +19,7 @@ Internal docs live in `docs/`; start at [`docs/README.md`](docs/README.md) and r
 | [`docs/benchmark.md`](docs/benchmark.md) | Measured build/test performance, the optimizations behind it, how to reproduce the numbers |
 | [`docs/implementation-traps.md`](docs/implementation-traps.md) | Backend, input and runtime traps: ydotool absolute motion, uinput classification, coroutine stack growth, cancellation, holds, evdev recovery |
 | [`docs/language-internals.md`](docs/language-internals.md) | Grammar, AST, statement dispatch, builtins, key names, string decoding, and the extension points for statements/builtins/backends |
-| [`docs/cli.md`](docs/cli.md) | CLI surface, exit codes, `--check`/`--run` contracts, mouse-position picker architecture |
+| [`docs/cli.md`](docs/cli.md) | CLI surface, exit codes, `--check`/`--plan`/`--run` contracts, mouse-position picker architecture |
 | [`docs/contributing.md`](docs/contributing.md) | Code style, docs-sync rules, versioning policy, commit policy |
 | [`docs/state-machines.md`](docs/state-machines.md) | Working audit of the implicit state machines and their failure paths |
 
